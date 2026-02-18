@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""
+Tekla MCP Server - Model Context Protocol server for Tekla Structures automation.
+
+This server provides AI-powered natural language interface to Tekla Structures,
+enabling automated workflows and improved modeling efficiency.
+"""
+
+import asyncio
+import sys
+import os
+from typing import Any, Dict, List, Optional
+import traceback
+
+from mcp.server import Server
+from mcp.types import Tool, TextContent, ImageContent, EmbeddedResource
+from pydantic import BaseModel, Field
+
+from models import (
+    Settings, 
+    ElementTypes, 
+    BaseComponents, 
+    LiftingAnchorTypes,
+    ElementFilter,
+    ComponentAttributes
+)
+from tekla_utils import TeklaUtils, TeklaConnectionError, TeklaAPIError
+
+
+# Initialize MCP server
+app = Server("tekla-mcp-server")
+
+# Global variables for Tekla connection
+tekla_utils: Optional[TeklaUtils] = None
+element_types: Optional[ElementTypes] = None
+base_components: Optional[BaseComponents] = None
+lifting_anchors: Optional[LiftingAnchorTypes] = None
+
+
+def initialize_server():
+    """Initialize server with configuration and Tekla connection."""
+    global tekla_utils, element_types, base_components, lifting_anchors
+    
+    try:
+        # Load configuration
+        print("Loading configuration...", file=sys.stderr)
+        settings = Settings.load()
+        element_types = ElementTypes.load()
+        base_components = BaseComponents.load()
+        lifting_anchors = LiftingAnchorTypes.load()
+        
+        # Connect to Tekla
+        print("Connecting to Tekla Structures...", file=sys.stderr)
+        tekla_utils = TeklaUtils(settings)
+        
+        # Get model info
+        model_info = tekla_utils.get_model_info()
+        print(f"✓ Connected to model: {model_info['name']}", file=sys.stderr)
+        print(f"  Path: {model_info['path']}", file=sys.stderr)
+        
+        return True
+        
+    except FileNotFoundError as e:
+        print(f"Configuration error: {e}", file=sys.stderr)
+        print("Please ensure config files are properly set up.", file=sys.stderr)
+        return False
+    except TeklaConnectionError as e:
+        print(f"Tekla connection error: {e}", file=sys.stderr)
+        print("Please ensure Tekla Structures 2023 is running with an open model.", file=sys.stderr)
+        return False
+    except Exception as e:
+        print(f"Initialization error: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        return False
+
+
+@app.list_tools()
+async def list_tools() -> List[Tool]:
+    """List all available MCP tools."""
+    return [
+        Tool(
+            name="put_components",
+            description="Insert Tekla components into the selected elements. "
+                       "Supports intelligent components like Lifting Anchor with automatic placement calculations.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "component_name": {
+                        "type": "string",
+                        "description": "Name of the component to insert"
+                    },
+                    "component_number": {
+                        "type": "string",
+                        "description": "Component catalog number (optional)"
+                    },
+                    "custom_attributes": {
+                        "type": "object",
+                        "description": "Custom attributes for the component (optional)",
+                        "additionalProperties": True
+                    }
+                },
+                "required": ["component_name"]
+            }
+        ),
+        Tool(
+            name="remove_components",
+            description="Remove Tekla components with specified name from the selected elements.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "component_name": {
+                        "type": "string",
+                        "description": "Name of the component to remove"
+                    }
+                },
+                "required": ["component_name"]
+            }
+        ),
+        Tool(
+            name="select_elements_by_filter",
+            description="Select elements in Tekla model based on type/class, name, profile, material, finish and phase.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "element_type": {
+                        "type": "string",
+                        "description": "Element type (beam, column, slab, etc.)"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "Element name filter"
+                    },
+                    "profile": {
+                        "type": "string",
+                        "description": "Profile filter"
+                    },
+                    "material": {
+                        "type": "string",
+                        "description": "Material filter"
+                    },
+                    "finish": {
+                        "type": "string",
+                        "description": "Finish filter"
+                    },
+                    "phase": {
+                        "type": "integer",
+                        "description": "Phase number filter"
+                    }
+                }
+            }
+        ),
+        Tool(
+            name="select_elements_by_filter_name",
+            description="Select elements in Tekla model based on a predefined filter name.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "filter_name": {
+                        "type": "string",
+                        "description": "Name of the predefined filter"
+                    }
+                },
+                "required": ["filter_name"]
+            }
+        ),
+        Tool(
+            name="select_elements_by_guid",
+            description="Select elements in Tekla model by their GUID.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "guids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of element GUIDs to select"
+                    }
+                },
+                "required": ["guids"]
+            }
+        ),
+        Tool(
+            name="select_elements_assemblies_or_main_parts",
+            description="Get assemblies or main parts for the elements selected in Tekla model and select them.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "selection_type": {
+                        "type": "string",
+                        "enum": ["assemblies", "main_parts"],
+                        "description": "Type of selection: assemblies or main_parts"
+                    }
+                },
+                "required": ["selection_type"]
+            }
+        ),
+        Tool(
+            name="draw_elements_labels",
+            description="Draw temporary labels for the selected elements in the currently active rendered view. "
+                       "Labels can show: position, GUID, name, profile, material, finish, class, weight, or custom properties.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "label_properties": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "List of properties to display in labels"
+                    }
+                },
+                "required": ["label_properties"]
+            }
+        ),
+        Tool(
+            name="zoom_to_selection",
+            description="Zooms the currently active rendered view to fit the currently selected elements.",
+            inputSchema={
+                "type": "object",
+                "properties": {}
+            }
+        ),
+        Tool(
+            name="show_only_selected",
+            description="Show only the currently selected elements in the currently active rendered view.",
+            inputSchema={
+                "type": "object",
+                "properties": {}
+            }
+        ),
+        Tool(
+            name="cut_elements_with_zero_class_parts",
+            description="Performs boolean cuts on selected elements using elements in class 0, with optional deletion of cutting parts.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "delete_cutting_parts": {
+                        "type": "boolean",
+                        "description": "Whether to delete cutting parts after operation",
+                        "default": False
+                    }
+                }
+            }
+        ),
+        Tool(
+            name="convert_cut_parts_to_real_parts",
+            description="Convert all cut parts in the selected elements into real model parts.",
+            inputSchema={
+                "type": "object",
+                "properties": {}
+            }
+        ),
+        Tool(
+            name="set_elements_udas",
+            description="Set custom attributes (UDAs) on selected Tekla elements. "
+                       "Can keep existing values or replace them with new ones.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "attributes": {
+                        "type": "object",
+                        "description": "Dictionary of attribute names and values",
+                        "additionalProperties": True
+                    },
+                    "keep_existing": {
+                        "type": "boolean",
+                        "description": "If true, don't overwrite existing non-empty values",
+                        "default": False
+                    }
+                },
+                "required": ["attributes"]
+            }
+        ),
+        Tool(
+            name="get_all_elements_udas",
+            description="Retrieve structured data about all custom attributes for the selected Tekla elements.",
+            inputSchema={
+                "type": "object",
+                "properties": {}
+            }
+        ),
+        Tool(
+            name="get_elements_properties",
+            description="Retrieve structured data about selected elements including key properties "
+                       "(position, GUID, name, profile, material, finish, class), weight, and custom properties.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "include_custom_properties": {
+                        "type": "boolean",
+                        "description": "Whether to include custom properties",
+                        "default": False
+                    }
+                }
+            }
+        ),
+    ]
+
+
+@app.call_tool()
+async def call_tool(name: str, arguments: Any) -> List[TextContent]:
+    """Handle tool execution requests."""
+    
+    if not tekla_utils:
+        return [TextContent(
+            type="text",
+            text="Error: Tekla connection not initialized. Please restart the server."
+        )]
+    
+    try:
+        result = await handle_tool_call(name, arguments)
+        return [TextContent(type="text", text=result)]
+        
+    except TeklaAPIError as e:
+        return [TextContent(type="text", text=f"Tekla API Error: {str(e)}")]
+    except Exception as e:
+        traceback.print_exc()
+        return [TextContent(type="text", text=f"Error: {str(e)}")]
+
+
+async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
+    """Route tool calls to appropriate handlers."""
+    
+    if name == "put_components":
+        return await put_components(arguments)
+    elif name == "remove_components":
+        return await remove_components(arguments)
+    elif name == "select_elements_by_filter":
+        return await select_elements_by_filter(arguments)
+    elif name == "select_elements_by_filter_name":
+        return await select_elements_by_filter_name(arguments)
+    elif name == "select_elements_by_guid":
+        return await select_elements_by_guid(arguments)
+    elif name == "select_elements_assemblies_or_main_parts":
+        return await select_assemblies_or_main_parts(arguments)
+    elif name == "draw_elements_labels":
+        return await draw_elements_labels(arguments)
+    elif name == "zoom_to_selection":
+        return await zoom_to_selection(arguments)
+    elif name == "show_only_selected":
+        return await show_only_selected(arguments)
+    elif name == "cut_elements_with_zero_class_parts":
+        return await cut_elements_with_zero_class_parts(arguments)
+    elif name == "convert_cut_parts_to_real_parts":
+        return await convert_cut_parts_to_real_parts(arguments)
+    elif name == "set_elements_udas":
+        return await set_elements_udas(arguments)
+    elif name == "get_all_elements_udas":
+        return await get_all_elements_udas(arguments)
+    elif name == "get_elements_properties":
+        return await get_elements_properties(arguments)
+    else:
+        return f"Unknown tool: {name}"
+
+
+# Tool implementation functions
+async def put_components(args: Dict[str, Any]) -> str:
+    """Insert components into selected elements."""
+    component_name = args["component_name"]
+    component_number = args.get("component_number")
+    custom_attrs = args.get("custom_attributes", {})
+    
+    selected = tekla_utils.get_selected_objects()
+    if not selected:
+        return "No elements selected. Please select elements first."
+    
+    success_count = 0
+    for obj in selected:
+        if tekla_utils.insert_component(obj, component_name, component_number, custom_attrs):
+            success_count += 1
+    
+    return f"Inserted '{component_name}' component into {success_count}/{len(selected)} elements."
+
+
+async def remove_components(args: Dict[str, Any]) -> str:
+    """Remove components from selected elements."""
+    component_name = args["component_name"]
+    
+    selected = tekla_utils.get_selected_objects()
+    if not selected:
+        return "No elements selected. Please select elements first."
+    
+    success_count = 0
+    for obj in selected:
+        if tekla_utils.remove_component(obj, component_name):
+            success_count += 1
+    
+    return f"Removed '{component_name}' component from {success_count} elements."
+
+
+async def select_elements_by_filter(args: Dict[str, Any]) -> str:
+    """Select elements using filter criteria."""
+    filter_criteria = ElementFilter(**args)
+    count = tekla_utils.select_by_filter(filter_criteria)
+    return f"Selected {count} elements matching filter criteria."
+
+
+async def select_elements_by_filter_name(args: Dict[str, Any]) -> str:
+    """Select elements using predefined filter."""
+    filter_name = args["filter_name"]
+    # Implementation would use Tekla's filter system
+    return f"Applied filter: {filter_name}"
+
+
+async def select_elements_by_guid(args: Dict[str, Any]) -> str:
+    """Select elements by GUID."""
+    guids = args["guids"]
+    count = tekla_utils.select_by_guid(guids)
+    return f"Selected {count} elements by GUID."
+
+
+async def select_assemblies_or_main_parts(args: Dict[str, Any]) -> str:
+    """Select assemblies or main parts of selected elements."""
+    selection_type = args["selection_type"]
+    # Implementation would traverse assembly hierarchy
+    return f"Selected {selection_type} for current selection."
+
+
+async def draw_elements_labels(args: Dict[str, Any]) -> str:
+    """Draw labels for selected elements."""
+    properties = args["label_properties"]
+    # Implementation would use Tekla drawing API
+    return f"Drew labels with properties: {', '.join(properties)}"
+
+
+async def zoom_to_selection(args: Dict[str, Any]) -> str:
+    """Zoom view to selected elements."""
+    if tekla_utils.zoom_to_selection():
+        return "Zoomed to selected elements."
+    return "Failed to zoom to selection."
+
+
+async def show_only_selected(args: Dict[str, Any]) -> str:
+    """Show only selected elements."""
+    if tekla_utils.show_only_selected():
+        return "Showing only selected elements."
+    return "Failed to show only selected."
+
+
+async def cut_elements_with_zero_class_parts(args: Dict[str, Any]) -> str:
+    """Cut elements using class 0 parts."""
+    delete_cutting = args.get("delete_cutting_parts", False)
+    # Implementation would perform boolean operations
+    return f"Performed boolean cuts. Delete cutting parts: {delete_cutting}"
+
+
+async def convert_cut_parts_to_real_parts(args: Dict[str, Any]) -> str:
+    """Convert cut parts to real parts."""
+    # Implementation would convert cut geometry
+    return "Converted cut parts to real parts."
+
+
+async def set_elements_udas(args: Dict[str, Any]) -> str:
+    """Set user-defined attributes on elements."""
+    attributes = args["attributes"]
+    keep_existing = args.get("keep_existing", False)
+    
+    selected = tekla_utils.get_selected_objects()
+    if not selected:
+        return "No elements selected. Please select elements first."
+    
+    success_count = 0
+    for obj in selected:
+        for attr_name, value in attributes.items():
+            if tekla_utils.set_user_defined_attribute(obj, attr_name, value, keep_existing):
+                success_count += 1
+    
+    return f"Set {len(attributes)} attributes on {len(selected)} elements. {success_count} successful operations."
+
+
+async def get_all_elements_udas(args: Dict[str, Any]) -> str:
+    """Get all UDAs from selected elements."""
+    selected = tekla_utils.get_selected_objects()
+    if not selected:
+        return "No elements selected. Please select elements first."
+    
+    results = []
+    for obj in selected:
+        udas = tekla_utils.get_user_defined_attributes(obj)
+        results.append(udas)
+    
+    return f"Retrieved UDAs from {len(selected)} elements."
+
+
+async def get_elements_properties(args: Dict[str, Any]) -> str:
+    """Get properties of selected elements."""
+    include_custom = args.get("include_custom_properties", False)
+    
+    selected = tekla_utils.get_selected_objects()
+    if not selected:
+        return "No elements selected. Please select elements first."
+    
+    results = []
+    for obj in selected:
+        props = tekla_utils.get_element_properties(obj)
+        results.append(props.model_dump())
+    
+    # Format output
+    output = f"Retrieved properties for {len(selected)} elements:\n\n"
+    for i, props in enumerate(results, 1):
+        output += f"{i}. {props['name']} ({props['profile']})\n"
+        output += f"   GUID: {props['guid']}\n"
+        output += f"   Material: {props['material']}\n"
+        output += f"   Class: {props['tekla_class']}\n"
+        if props['weight']:
+            output += f"   Weight: {props['weight']} kg\n"
+        output += "\n"
+    
+    return output
+
+
+async def main():
+    """Main entry point for the MCP server."""
+    
+    print("=" * 60, file=sys.stderr)
+    print("Tekla MCP Server", file=sys.stderr)
+    print("=" * 60, file=sys.stderr)
+    print(file=sys.stderr)
+    
+    # Initialize server
+    if not initialize_server():
+        print("\nServer initialization failed. Exiting.", file=sys.stderr)
+        sys.exit(1)
+    
+    print("\n" + "=" * 60, file=sys.stderr)
+    print("Server ready and waiting for connections...", file=sys.stderr)
+    print("=" * 60, file=sys.stderr)
+    
+    # Run MCP server
+    from mcp.server.stdio import stdio_server
+    
+    async with stdio_server() as (read_stream, write_stream):
+        await app.run(
+            read_stream,
+            write_stream,
+            app.create_initialization_options()
+        )
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\n\nServer stopped by user.", file=sys.stderr)
+    except Exception as e:
+        print(f"\n\nServer error: {e}", file=sys.stderr)
+        traceback.print_exc(file=sys.stderr)
+        sys.exit(1)

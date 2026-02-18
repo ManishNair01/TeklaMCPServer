@@ -1,0 +1,24 @@
+{
+  "element_types": {
+    "beam": {
+      "tekla_class": 2,
+      "description": "Beam elements"
+    },
+    "column": {
+      "tekla_class": 3,
+      "description": "Column elements"
+    },
+    "slab": {
+      "tekla_class": 8,
+      "description": "Slab/plate elements"
+    },
+    "connection": {
+      "tekla_class": 99,
+      "description": "Connection elements"
+    },
+    "cutting_part": {
+      "tekla_class": 0,
+      "description": "Cutting parts (class 0)"
+    }
+  }
+}

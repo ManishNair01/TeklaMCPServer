@@ -1,0 +1,20 @@
+{
+  "lifting_anchors": [
+    {
+      "name": "Lifting Anchor Type 1",
+      "component_number": "1234",
+      "attributes": {
+        "P1": "value1",
+        "P2": "value2"
+      }
+    },
+    {
+      "name": "Lifting Anchor Type 2",
+      "component_number": "5678",
+      "attributes": {
+        "P1": "value3",
+        "P2": "value4"
+      }
+    }
+  ]
+}

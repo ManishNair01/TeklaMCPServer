@@ -1,0 +1,30 @@
+TEKLA ELEMENTS REPORT
+======================================================================
+
+Element 1:
+  Name:     FRAME
+  Profile:  HEA100
+  Material: S235JR
+  Position: (25150.0, 3000.0, 450.0)
+  Weight:   N/A
+  Class:    2
+  GUID:     83e5c488-d174-4c32-a9fe-57826f4c228c
+
+Element 2:
+  Name:     FRAME
+  Profile:  HEA100
+  Material: S235JR
+  Position: (6956.9, 3000.0, 865.5)
+  Weight:   N/A
+  Class:    2
+  GUID:     02b9e786-fa27-42e0-a9fb-e1618e4a2a55
+
+Element 3:
+  Name:     TRUCK
+  Profile:  250*2600
+  Material: Zero_weight
+  Position: None
+  Weight:   N/A
+  Class:    8
+  GUID:     2cb97a86-3ca8-4ba7-a26e-89cd392ae6e4
+
