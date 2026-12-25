@@ -120,6 +120,35 @@ Exports only read the model; they never change it.
 
 ---
 
+## 🔩 Connections
+
+`create_connection` joins one main part to one or more secondary parts with a Tekla system connection. Ask, for example, "connect the selected beam to this column with a fin plate".
+
+| Argument | Meaning |
+|----------|---------|
+| `component_number` | Tekla component number (below) |
+| `main_part_guid` | Column or supporting beam |
+| `secondary_part_guids` | Beams being connected |
+| `attributes_file` | Optional saved setting, such as `standard` |
+
+| Number | Component | Use |
+|--------|-----------|-----|
+| 146 | Shear plate simple | Fin plate, general case |
+| 147 | Welded to top flange | Fin plate welded to main web and top flange |
+| 149 | Welded to top flange S | As 147, secondary cut short instead of notched |
+| 184 | Full depth | Full-depth fin plate, beam to beam only |
+| 141 | Clip angle | Web cleats, one secondary |
+| 143 | Two sided clip angle | Web cleats, secondaries on both sides |
+| 144 | End plate | End plate |
+| 142 | Two sided end plate | End plates, beams on both sides |
+
+- The reply gives Tekla's status (OK, warning or failed) and how many plates, bolt groups and welds were made. A warning usually means something such as bolt spacing needs checking in the model.
+- A connection that makes no plates, bolts or welds is removed and reported as an error.
+- To remove a connection, select the main part and use `remove_components` with the connection's name.
+- Asking twice for the same parts makes two connections on top of each other.
+
+---
+
 ## 📋 Typical Workflows
 
 ### Workflow 1: Quick Element Check

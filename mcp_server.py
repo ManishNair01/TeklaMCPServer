@@ -151,6 +151,38 @@ async def list_tools() -> List[Tool]:
             }
         ),
         Tool(
+            name="create_connection",
+            description="Connect parts with a Tekla system connection: one main part and one or "
+                       "more secondary parts. Shear connection numbers: 146 shear plate simple "
+                       "(fin plate), 147 welded to top flange, 149 welded to top flange S, "
+                       "184 full depth, 141 clip angle, 143 two sided clip angle, 144 end plate, "
+                       "142 two sided end plate.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "component_number": {
+                        "type": "integer",
+                        "description": "Tekla component number, such as 146"
+                    },
+                    "main_part_guid": {
+                        "type": "string",
+                        "description": "GUID of the column or supporting beam"
+                    },
+                    "secondary_part_guids": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 1,
+                        "description": "GUIDs of the beams being connected (two for 142 and 143)"
+                    },
+                    "attributes_file": {
+                        "type": "string",
+                        "description": "Saved connection setting to use, such as 'standard'"
+                    }
+                },
+                "required": ["component_number", "main_part_guid", "secondary_part_guids"]
+            }
+        ),
+        Tool(
             name="select_elements_by_filter",
             description="Select parts in the Tekla model by type/class, name, profile, material, finish and phase. "
                        "Give at least one; a part must match all that are given. Matching ignores case.",
@@ -418,6 +450,8 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
 
     if name == "put_components":
         return await put_components(arguments)
+    elif name == "create_connection":
+        return await create_connection(arguments)
     elif name == "remove_components":
         return await remove_components(arguments)
     elif name == "select_elements_by_filter":
@@ -461,6 +495,30 @@ async def put_components(args: Dict[str, Any]) -> str:
             success_count += 1
     
     return f"Inserted '{component_name}' component into {success_count}/{len(selected)} elements."
+
+
+async def create_connection(args: Dict[str, Any]) -> str:
+    """Connect secondary parts to a main part."""
+    number = args["component_number"]
+    connection = tekla_utils.create_connection(
+        number,
+        args["main_part_guid"],
+        args["secondary_part_guids"],
+        args.get("attributes_file"),
+    )
+
+    outcome = {
+        "ok": "Tekla reports it as OK.",
+        "warning": "Tekla reports a WARNING: check it in the model.",
+        "error": "Tekla reports that it FAILED (status error): it does not suit these "
+                 "parts as they are. The failed connection is still in the model.",
+    }.get(connection["status"],
+          "Tekla gave no status for it: check it in the model.")
+
+    return (f"Created connection {number} '{connection['name']}' "
+            f"(GUID {connection['guid']}): {connection['parts']} part(s), "
+            f"{connection['bolt_groups']} bolt group(s), "
+            f"{connection['welds']} weld(s). {outcome}")
 
 
 async def remove_components(args: Dict[str, Any]) -> str:

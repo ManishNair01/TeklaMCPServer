@@ -32,6 +32,7 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 |------|-------------|
 | `put_components` | Insert Tekla components into selected elements with custom properties |
 | `remove_components` | Remove Tekla components from selected elements |
+| `create_connection` | Connect a main part and secondary parts with a Tekla connection |
 | `select_elements_by_filter` | Select parts by type, name, profile, material, finish, phase |
 | `select_elements_by_filter_name` | Select elements using predefined filter names *(not implemented yet)* |
 | `select_elements_by_guid` | Select elements by their GUID |
@@ -50,7 +51,7 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `export_to_ifc` | IFC4 file from Tekla's own exporter |
 | `generate_reports` | Run the report templates in the model folder |
 
-See [TOOLS_GUIDE.md](TOOLS_GUIDE.md#-export-tools) for the export tools.
+See [TOOLS_GUIDE.md](TOOLS_GUIDE.md#-export-tools) for the export tools and [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
 
 ## 📋 Requirements
 
