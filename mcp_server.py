@@ -204,6 +204,122 @@ async def list_tools() -> List[Tool]:
             }
         ),
         Tool(
+            name="create_plates",
+            description="CHANGES THE MODEL. Create contour plates and concrete slabs from a list "
+                       "of outlines. The whole list is checked first and nothing is created if "
+                       "any entry is wrong. Coordinates are model millimetres. Depth 'behind' "
+                       "puts a flat plate below its points (points at top of steel), 'front' "
+                       "above them; on an upright plate 'front' is towards +X or +Y.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "plates": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "points": {
+                                    "type": "array",
+                                    "items": {"type": "array", "items": {"type": "number"}},
+                                    "description": "Corners [x, y, z] in order round the edge"
+                                },
+                                "thickness": {"type": "number", "description": "mm"},
+                                "profile": {"type": "string",
+                                            "description": "Instead of thickness, e.g. PL10"},
+                                "material": {"type": "string"},
+                                "name": {"type": "string"},
+                                "class": {"type": "string"},
+                                "depth": {"type": "string",
+                                          "enum": ["middle", "front", "behind"]}
+                            },
+                            "required": ["points"]
+                        }
+                    },
+                    "material": {"type": "string", "description": "For plates without their own"},
+                    "check_only": {"type": "boolean", "default": False,
+                                   "description": "Check the list without changing the model"},
+                    "remove_batch": {
+                        "type": "string",
+                        "description": "Instead of creating, delete the plates of this batch"
+                    }
+                }
+            }
+        ),
+        Tool(
+            name="modify_elements",
+            description="CHANGES THE MODEL. Change the profile, material, name, class or finish "
+                       "of the selected parts. Give at least one.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "profile": {"type": "string",
+                                "description": "e.g. HEA300, or PL12 for plates"},
+                    "material": {"type": "string"},
+                    "name": {"type": "string"},
+                    "class": {"type": "string"},
+                    "finish": {"type": "string"}
+                }
+            }
+        ),
+        Tool(
+            name="move_elements",
+            description="CHANGES THE MODEL. Move the selected parts by an offset in model "
+                       "millimetres.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "offset": {"type": "array", "items": {"type": "number"},
+                               "description": "[x, y, z] in mm"}
+                },
+                "required": ["offset"]
+            }
+        ),
+        Tool(
+            name="copy_elements",
+            description="CHANGES THE MODEL. Copy the selected parts by an offset in model "
+                       "millimetres, once or several times in a row. The copies are left "
+                       "selected.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "offset": {"type": "array", "items": {"type": "number"},
+                               "description": "[x, y, z] in mm from one copy to the next"},
+                    "copies": {"type": "integer", "default": 1, "minimum": 1, "maximum": 100}
+                },
+                "required": ["offset"]
+            }
+        ),
+        Tool(
+            name="mirror_elements",
+            description="CHANGES THE MODEL. Mirror the selected parts about the upright plane "
+                       "through a line in plan. Makes mirrored copies unless copy is false.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "line": {
+                        "type": "array",
+                        "items": {"type": "array", "items": {"type": "number"}},
+                        "description": "Two [x, y] points in model mm"
+                    },
+                    "copy": {"type": "boolean", "default": True,
+                             "description": "Keep the originals"}
+                },
+                "required": ["line"]
+            }
+        ),
+        Tool(
+            name="delete_elements",
+            description="CHANGES THE MODEL. Delete the selected parts. Without confirm it only "
+                       "lists what would be deleted; show the user that list and set confirm "
+                       "once they agree.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "confirm": {"type": "boolean", "default": False}
+                }
+            }
+        ),
+        Tool(
             name="create_connection",
             description="Connect parts with a Tekla system connection: one main part and one or "
                        "more secondary parts. Shear connection numbers: 146 shear plate simple "
@@ -520,6 +636,18 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await create_connection(arguments)
     elif name == "create_steel_members":
         return await create_steel_members(arguments)
+    elif name == "create_plates":
+        return await create_plates(arguments)
+    elif name == "modify_elements":
+        return await modify_elements(arguments)
+    elif name == "move_elements":
+        return await move_elements(arguments)
+    elif name == "copy_elements":
+        return await copy_elements(arguments)
+    elif name == "mirror_elements":
+        return await mirror_elements(arguments)
+    elif name == "delete_elements":
+        return await delete_elements(arguments)
     elif name == "remove_components":
         return await remove_components(arguments)
     elif name == "select_elements_by_filter":
@@ -619,6 +747,66 @@ async def create_steel_members(args: Dict[str, Any]) -> str:
         return f"Checked {result['members']} member(s){grid}: all can be created."
     return (f"Created {result['members']} member(s){grid}. Batch: {result['batch']} "
             "(pass it as remove_batch to delete the members).")
+
+
+async def create_plates(args: Dict[str, Any]) -> str:
+    """Create, check or remove plates and slabs."""
+    if args.get("remove_batch"):
+        count = tekla_utils.remove_members(args["remove_batch"])
+        return f"Removed {count} plate(s) of batch {args['remove_batch']}."
+
+    default = {"material": args["material"]} if args.get("material") else {}
+    plates = [{**default, **plate} for plate in args.get("plates", [])]
+    result = tekla_utils.create_plates(plates, check_only=args.get("check_only", False))
+    if result["batch"] is None:
+        return f"Checked {result['plates']} plate(s): all can be created."
+    return (f"Created {result['plates']} plate(s). Batch: {result['batch']} "
+            "(pass it as remove_batch to delete them).")
+
+
+def _refused(result: Dict[str, int]) -> str:
+    return f" Tekla refused {result['refused']}." if result["refused"] else ""
+
+
+async def modify_elements(args: Dict[str, Any]) -> str:
+    """Change properties of the selected parts."""
+    result = tekla_utils.modify_parts(
+        {key: args.get(key) for key in ("profile", "material", "name", "class", "finish")})
+    return f"Changed {result['changed']} part(s)." + _refused(result)
+
+
+async def move_elements(args: Dict[str, Any]) -> str:
+    """Move the selected parts."""
+    result = tekla_utils.move_parts(args["offset"])
+    return f"Moved {result['moved']} part(s)." + _refused(result)
+
+
+async def copy_elements(args: Dict[str, Any]) -> str:
+    """Copy the selected parts."""
+    result = tekla_utils.copy_parts(args["offset"], args.get("copies", 1))
+    return (f"Created {result['created']} copied part(s), now selected."
+            + _refused(result))
+
+
+async def mirror_elements(args: Dict[str, Any]) -> str:
+    """Mirror the selected parts."""
+    copy = args.get("copy", True)
+    result = tekla_utils.mirror_parts(args["line"], copy)
+    if copy:
+        return (f"Created {result['created']} mirrored part(s), now selected."
+                + _refused(result))
+    return f"Mirrored {result['moved']} part(s)." + _refused(result)
+
+
+async def delete_elements(args: Dict[str, Any]) -> str:
+    """Delete the selected parts, once confirmed."""
+    if args.get("confirm") is not True:
+        lines = tekla_utils.describe_selected_parts()
+        return ("Nothing was deleted. The selected parts are:\n"
+                + "".join(f"  {line}\n" for line in lines)
+                + "Call again with confirm set to true to delete them.")
+    result = tekla_utils.delete_parts()
+    return f"Deleted {result['deleted']} part(s)." + _refused(result)
 
 
 async def create_connection(args: Dict[str, Any]) -> str:

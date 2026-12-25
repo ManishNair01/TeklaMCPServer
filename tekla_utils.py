@@ -3,8 +3,10 @@
 import sys
 import os
 import glob
+import math
 import re
 import time
+from contextlib import contextmanager
 from operator import attrgetter
 from typing import List, Optional, Dict, Any, Tuple
 import clr
@@ -1251,6 +1253,18 @@ class TeklaUtils:
                      for item in self._read_all(catalog.GetMaterialItems())}
         return profiles, prefixes, materials
 
+    @staticmethod
+    def _profile_name(profile: str, profiles: Dict[str, str],
+                      prefixes: set) -> Optional[str]:
+        """The profile as Tekla spells it, or None if the catalog cannot make it."""
+        if profile.upper() in profiles:
+            return profiles[profile.upper()]
+        prefix = re.match(r"([A-Za-z_]+)[0-9]", profile)
+        if (prefix and prefix.group(1).upper() in prefixes) or re.match(
+                r"[0-9.]+\*[0-9.]+$", profile):
+            return profile
+        return None
+
     def _member_specs(self, members: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """Check every member and use the catalog's spelling of its names."""
         profiles, prefixes, materials = self._catalog_names()
@@ -1259,14 +1273,9 @@ class TeklaUtils:
             label = f"member {number} ({member.get('name') or member.get('profile')})"
             profile = str(member.get("profile", "")).strip()
             material = str(member.get("material", "")).strip()
-            found = profiles.get(profile.upper())
+            found = self._profile_name(profile, profiles, prefixes)
             if not found:
-                prefix = re.match(r"([A-Za-z_]+)[0-9]", profile)
-                if (prefix and prefix.group(1).upper() in prefixes) or re.match(
-                        r"[0-9.]+\*[0-9.]+$", profile):
-                    found = profile
-                else:
-                    errors.append(f"{label}: unknown profile {profile!r}")
+                errors.append(f"{label}: unknown profile {profile!r}")
             if material.upper() not in materials:
                 errors.append(f"{label}: unknown material {material!r}")
 
@@ -1352,6 +1361,375 @@ class TeklaUtils:
             setattr(grid, name, value)
         if not grid.Insert():
             raise TeklaAPIError("Tekla did not insert the grid")
+
+    def create_plates(self, plates: List[Dict[str, Any]],
+                      batch: Optional[str] = None,
+                      check_only: bool = False) -> Dict[str, Any]:
+        """
+        Create contour plates and slabs from a list of outlines.
+
+        Args:
+            plates: Each has "points" (three or more [x, y, z] corners in model
+                    millimetres, in order round the edge), "material" and either
+                    "thickness" or "profile", and may have "name", "class" and
+                    "depth" (middle, front or behind). Behind puts a flat plate
+                    below its points, front above them; on an upright plate
+                    front is towards +X or +Y.
+            batch: Tag written to each plate, so remove_members can find them
+            check_only: Check the list and change nothing
+
+        Returns:
+            How many "plates" were created (or checked) and their "batch"
+
+        Raises:
+            ValueError: If anything in the list cannot be used
+                        (the model is not changed)
+        """
+        if not plates:
+            raise ValueError("The plate list is empty.")
+        specs = self._plate_specs(plates)
+        if check_only:
+            return {"plates": len(specs), "batch": None}
+
+        batch = batch or time.strftime("P%Y%m%d-%H%M%S")
+        made = []
+        with self._model_coordinates():
+            try:
+                for spec in specs:
+                    made.append(self._insert_plate(spec, batch))
+                self.model.CommitChanges()
+            except Exception as e:
+                for plate in made:
+                    plate.Delete()
+                self.model.CommitChanges()
+                raise TeklaAPIError(f"Failed to create plates, nothing was kept: {str(e)}")
+        return {"plates": len(made), "batch": batch}
+
+    def _plate_specs(self, plates: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Check every plate and work out its profile and material names."""
+        profiles, prefixes, materials = self._catalog_names()
+        specs, errors = [], []
+        for number, plate in enumerate(plates, 1):
+            label = f"plate {number} ({plate.get('name') or 'unnamed'})"
+            material = str(plate.get("material", "")).strip()
+            found_material = materials.get(material.upper())
+            if not found_material:
+                errors.append(f"{label}: unknown material {material!r}")
+
+            points = None
+            try:
+                points = self._outline(plate.get("points"))
+            except ValueError as e:
+                errors.append(f"{label}: {e}")
+
+            thickness, profile = plate.get("thickness"), plate.get("profile")
+            concrete = bool(found_material
+                            and self._material_type(found_material) == "Concrete")
+            found = None
+            if (thickness is None) == (profile is None):
+                errors.append(f"{label}: give either thickness or profile")
+            elif thickness is not None:
+                if isinstance(thickness, (int, float)) and thickness > 0:
+                    found = f"{thickness:g}" if concrete else f"PL{thickness:g}"
+                else:
+                    errors.append(f"{label}: thickness must be a positive number")
+            else:
+                found = self._plate_profile(str(profile).strip(), profiles, prefixes)
+                if not found:
+                    errors.append(f"{label}: {profile!r} is not a plate thickness "
+                                  "such as PL10 or 200")
+
+            depth = str(plate.get("depth", "middle")).upper()
+            if depth not in ("MIDDLE", "FRONT", "BEHIND"):
+                errors.append(f"{label}: depth must be middle, front or behind")
+
+            specs.append({**plate, "points": points, "profile": found,
+                          "material": found_material, "depth": depth,
+                          "name": str(plate.get("name") or
+                                      ("SLAB" if concrete else "PLATE"))})
+        if errors:
+            raise ValueError("Nothing was created. " + "; ".join(errors[:10])
+                             + (f"; and {len(errors) - 10} more" if len(errors) > 10 else ""))
+        return specs
+
+    @staticmethod
+    def _plate_profile(profile: str, profiles: Dict[str, str],
+                       prefixes: set) -> Optional[str]:
+        """A profile that is only a thickness (PL10, 200), or None."""
+        if profile.upper() in profiles:
+            return None  # a library section, not a plate
+        parts = re.match(r"([A-Za-z_]*)[0-9]+(\.[0-9]+)?$", profile)
+        if parts and (not parts.group(1) or parts.group(1).upper() in prefixes):
+            return profile
+        return None
+
+    @staticmethod
+    def _outline(points) -> List[List[float]]:
+        """
+        Check a plate's corners, and order them so "front" always means the same side.
+
+        The corners come back anticlockwise seen from above; for an upright
+        plate, seen from the +X side (or the +Y side).
+
+        Raises:
+            ValueError: If they are not a flat outline that does not cross itself
+        """
+        if not (isinstance(points, (list, tuple)) and all(
+                isinstance(point, (list, tuple)) and len(point) == 3
+                and all(isinstance(value, (int, float)) for value in point)
+                for point in points)):
+            raise ValueError("points must be a list of [x, y, z]")
+        corners = [[float(value) for value in point] for point in points]
+        if len(corners) > 1 and corners[0] == corners[-1]:
+            corners.pop()  # closing the outline is optional
+        if len(corners) < 3:
+            raise ValueError("at least three different points are needed")
+        if len({tuple(corner) for corner in corners}) != len(corners):
+            raise ValueError("a point is given twice")
+
+        edges = list(zip(corners, corners[1:] + corners[:1]))
+        normal = [sum((a[i] - b[i]) * (a[j] + b[j]) for a, b in edges)
+                  for i, j in ((1, 2), (2, 0), (0, 1))]  # Newell's method
+        length = math.sqrt(sum(value * value for value in normal))
+        if length < 1:
+            raise ValueError("the points enclose no area")
+        normal = [value / length for value in normal]
+        if any(abs(sum(n * (p - o) for n, p, o in zip(normal, corner, corners[0]))) > 1
+               for corner in corners):
+            raise ValueError("the points are not all in one flat plane")
+
+        # Look along the axis the plate faces most, and test for crossing edges
+        drop = max(range(3), key=lambda i: abs(normal[i]))
+        flat = [[c[i] for i in range(3) if i != drop] for c in corners]
+
+        def side(a, b, c):
+            return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+        sides = list(zip(flat, flat[1:] + flat[:1]))
+        for first, (a, b) in enumerate(sides):
+            for c, d in sides[first + 2:len(sides) - (first == 0)]:
+                if side(a, b, c) * side(a, b, d) < 0 and side(c, d, a) * side(c, d, b) < 0:
+                    raise ValueError("the outline crosses itself; give the points "
+                                     "in order round the edge")
+
+        facing = next(normal[i] for i in (2, 0, 1) if abs(normal[i]) > 0.01)
+        return corners if facing > 0 else corners[::-1]
+
+    def _insert_plate(self, spec: Dict[str, Any], batch: str):
+        """Insert one checked plate or slab."""
+        plate = self.TSM.ContourPlate()
+        for corner in spec["points"]:
+            plate.AddContourPoint(
+                self.TSM.ContourPoint(self.TSG.Point(*corner), self.TSM.Chamfer()))
+        plate.Profile.ProfileString = spec["profile"]
+        plate.Material.MaterialString = spec["material"]
+        plate.Name = spec["name"]
+        if spec.get("class") is not None:
+            plate.Class = str(spec["class"])
+        plate.Position.Depth = getattr(self.TSM.Position.DepthEnum, spec["depth"])
+        if not plate.Insert():
+            raise TeklaAPIError(f"Tekla did not insert {spec['name']}")
+        plate.SetUserProperty(MEMBER_BATCH, batch)
+        return plate
+
+    @contextmanager
+    def _model_coordinates(self):
+        """Work in global coordinates, then put the user's work plane back."""
+        handler = self.model.GetWorkPlaneHandler()
+        saved = handler.GetCurrentTransformationPlane()
+        handler.SetCurrentTransformationPlane(self.TSM.TransformationPlane())
+        try:
+            yield
+        finally:
+            handler.SetCurrentTransformationPlane(saved)
+
+    def modify_parts(self, changes: Dict[str, Any]) -> Dict[str, int]:
+        """
+        Change the profile, material, name, class or finish of the selected parts.
+
+        Args:
+            changes: Any of "profile", "material", "name", "class" and "finish"
+
+        Returns:
+            How many parts were "changed" and how many Tekla "refused"
+
+        Raises:
+            ValueError: If there is nothing to change, or the profile or
+                        material cannot be used (the model is not changed)
+        """
+        changes = {key: str(value).strip() for key, value in changes.items()
+                   if value is not None}
+        if not changes:
+            raise ValueError("Give a profile, material, name, class or finish.")
+        parts = self._selected_parts()
+
+        if "profile" in changes or "material" in changes:
+            profiles, prefixes, materials = self._catalog_names()
+        if "material" in changes:
+            found = materials.get(changes["material"].upper())
+            if not found:
+                raise ValueError(f"Unknown material {changes['material']!r}. "
+                                 "Nothing was changed.")
+            changes["material"] = found
+        if "profile" in changes:
+            plates = sum(isinstance(part, self.TSM.ContourPlate) for part in parts)
+            if plates and plates != len(parts):
+                raise ValueError("The selection has plates and other parts, which take "
+                                 "different profiles. Select one kind. Nothing was changed.")
+            check = self._plate_profile if plates else self._profile_name
+            found = check(changes["profile"], profiles, prefixes)
+            if not found:
+                raise ValueError(f"{changes['profile']!r} is not a profile for "
+                                 f"{'a plate' if plates else 'these parts'}. "
+                                 "Nothing was changed.")
+            changes["profile"] = found
+
+        try:
+            changed = 0
+            for part in parts:
+                if "profile" in changes:
+                    part.Profile.ProfileString = changes["profile"]
+                if "material" in changes:
+                    part.Material.MaterialString = changes["material"]
+                for key, attribute in (("name", "Name"), ("class", "Class"),
+                                       ("finish", "Finish")):
+                    if key in changes:
+                        setattr(part, attribute, changes[key])
+                changed += bool(part.Modify())
+            if changed:
+                self.model.CommitChanges()
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to modify parts: {str(e)}")
+        return {"changed": changed, "refused": len(parts) - changed}
+
+    def move_parts(self, offset: List[float]) -> Dict[str, int]:
+        """
+        Move the selected parts by [x, y, z] millimetres in model coordinates.
+
+        Returns:
+            How many parts were "moved" and how many Tekla "refused"
+        """
+        vector = self._vector(offset)
+        parts = self._selected_parts()
+        try:
+            with self._model_coordinates():
+                move = self.TSO.Operation.MoveObject
+                moved = sum(bool(move(part, vector)) for part in parts)
+                if moved:
+                    self.model.CommitChanges()
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to move parts: {str(e)}")
+        return {"moved": moved, "refused": len(parts) - moved}
+
+    def copy_parts(self, offset: List[float], copies: int = 1) -> Dict[str, int]:
+        """
+        Copy the selected parts, each copy a further offset on, and select the copies.
+
+        Args:
+            offset: [x, y, z] millimetres from one copy to the next
+            copies: How many copies of each part, up to 100
+
+        Returns:
+            How many parts were "created" and how many copies Tekla "refused"
+        """
+        if not 1 <= int(copies) <= 100:
+            raise ValueError("copies must be between 1 and 100.")
+        vectors = [self._vector(offset, step) for step in range(1, int(copies) + 1)]
+        parts = self._selected_parts()
+        copy = self.TSO.Operation.CopyObject
+        return self._make_copies(
+            [lambda part=part, vector=vector: copy(part, vector)
+             for vector in vectors for part in parts])
+
+    def mirror_parts(self, line: List[List[float]], copy: bool = True) -> Dict[str, int]:
+        """
+        Mirror the selected parts about the upright plane through a line in plan.
+
+        Args:
+            line: Two [x, y] points in model millimetres
+            copy: Keep the originals and select the mirrored copies; otherwise
+                  move the parts themselves
+
+        Returns:
+            With copy, as copy_parts; otherwise "moved" and "refused"
+        """
+        if not (isinstance(line, (list, tuple)) and len(line) == 2 and all(
+                isinstance(point, (list, tuple)) and len(point) == 2
+                and all(isinstance(value, (int, float)) for value in point)
+                for point in line)):
+            raise ValueError("line must be two [x, y] points.")
+        (x1, y1), (x2, y2) = line
+        if (x1, y1) == (x2, y2):
+            raise ValueError("The two points of the mirror line are the same.")
+        where = (float(x1), float(y1), math.atan2(y2 - y1, x2 - x1))
+        parts = self._selected_parts()
+
+        operation = self.TSO.Operation
+        if copy:
+            return self._make_copies(
+                [lambda part=part: operation.CopyObjectMirror(part, *where)
+                 for part in parts])
+        try:
+            with self._model_coordinates():
+                moved = sum(bool(operation.MoveObjectMirror(part, *where))
+                            for part in parts)
+                if moved:
+                    self.model.CommitChanges()
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to mirror parts: {str(e)}")
+        return {"moved": moved, "refused": len(parts) - moved}
+
+    def _make_copies(self, actions: List) -> Dict[str, int]:
+        """Run copying calls, then find, untag and select what they made."""
+        try:
+            before = {part.Identifier.ID for part in self._all_parts()}
+            with self._model_coordinates():
+                refused = sum(not action() for action in actions)
+                self.model.CommitChanges()
+            new = [part for part in self._all_parts()
+                   if part.Identifier.ID not in before]
+            for part in new:
+                # A copy is not part of the batch that made its original
+                if self.get_user_defined_attributes(part).get(MEMBER_BATCH):
+                    part.SetUserProperty(MEMBER_BATCH, "")
+            if new:
+                self.select_objects(new)
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to copy parts: {str(e)}")
+        return {"created": len(new), "refused": refused}
+
+    def delete_parts(self) -> Dict[str, int]:
+        """
+        Delete the selected parts.
+
+        Returns:
+            How many parts were "deleted" and how many Tekla "refused"
+        """
+        parts = self._selected_parts()
+        try:
+            deleted = sum(bool(part.Delete()) for part in parts)
+            if deleted:
+                self.model.CommitChanges()
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to delete parts: {str(e)}")
+        return {"deleted": deleted, "refused": len(parts) - deleted}
+
+    def describe_selected_parts(self) -> List[str]:
+        """One line for each kind of selected part, with how many there are."""
+        counts = {}
+        for part in self._selected_parts():
+            kind = f"{part.Name} {part.Profile.ProfileString}".strip()
+            counts[kind] = counts.get(kind, 0) + 1
+        return [f"{count} x {kind}" for kind, count in sorted(counts.items())]
+
+    def _vector(self, offset, step: int = 1):
+        """A Tekla vector of step times an [x, y, z] offset."""
+        if not (isinstance(offset, (list, tuple)) and len(offset) == 3
+                and all(isinstance(value, (int, float)) for value in offset)):
+            raise ValueError("offset must be [x, y, z] in millimetres.")
+        if not any(offset):
+            raise ValueError("The offset is zero.")
+        return self.TSG.Vector(*[float(value) * step for value in offset])
 
     def set_user_defined_attribute(self, obj, attribute_name: str, 
                                    value: Any,

@@ -187,6 +187,51 @@ A filter can match more than its name suggests: Tekla's `beam_filter`, for one, 
 
 ---
 
+## ▭ Plates and slabs
+
+`create_plates` makes contour plates from their corners. A concrete material makes a slab.
+
+| Argument | Meaning |
+|----------|---------|
+| `plates` | Each has `points` as `[x, y, z]` corners in order round the edge, `material`, `thickness` in mm or `profile` (such as `PL10` or `200`), and optionally `name`, `class`, `depth` |
+| `material` | Used for plates without their own |
+| `check_only` | Check the list and change nothing |
+| `remove_batch` | Delete the plates one earlier call created |
+
+```json
+{
+  "material": "S355JR",
+  "plates": [
+    {"thickness": 20, "depth": "behind",
+     "points": [[0, 0, 3000], [400, 0, 3000], [400, 400, 3000], [0, 400, 3000]]}
+  ]
+}
+```
+
+- Coordinates are model millimetres, whatever work plane is set.
+- On a flat plate `behind` hangs below the points and `front` sits above them. On an upright plate `front` is towards +X or +Y, `behind` towards -X or -Y. The order of the corners (clockwise or not) makes no difference.
+- Nothing is created if any outline is not flat or crosses itself, or a name is unknown.
+- Corners are sharp: chamfers, curved edges and openings are not supported.
+
+---
+
+## ✏️ Editing parts
+
+These work on the parts selected in Tekla. Select first, for example with `select_elements_by_filter`. All of them change the model.
+
+| Tool | Arguments | Notes |
+|------|-----------|-------|
+| `modify_elements` | `profile`, `material`, `name`, `class`, `finish` | Give at least one. A new profile needs a selection of only plates or only other parts |
+| `move_elements` | `offset` `[x, y, z]` | mm in model coordinates |
+| `copy_elements` | `offset`, `copies` | Each copy is one more offset on. The copies are left selected |
+| `mirror_elements` | `line` `[[x1, y1], [x2, y2]]`, `copy` | Mirrors about the upright plane through the line. Copies unless `copy` is false |
+| `delete_elements` | `confirm` | Without `confirm: true` it only lists what would go |
+
+- Copies are not part of their original's batch, so `remove_batch` leaves them.
+- Only parts are edited. Bolts, welds, grids and reference models are skipped.
+
+---
+
 ## 🔩 Connections
 
 `create_connection` joins one main part to one or more secondary parts with a Tekla system connection. Ask, for example, "connect the selected beam to this column with a fin plate".
