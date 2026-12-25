@@ -1,5 +1,9 @@
 # Tekla MCP Server
 
+> **Original creator:** this project was created by [YuriyKirillov](https://github.com/YuriyKirillov). The original repository is [YuriyKirillov/TeklaMCPServer](https://github.com/YuriyKirillov/TeklaMCPServer).
+>
+> This is a copy of that work, shared under the same [GPLv3 license](LICENSE). Changes in this copy: added this credit notice (25 December 2026).
+
 This server facilitates interaction with Tekla Structures, helping users speed up modeling processes. It acts as a bridge between users and Tekla, enabling automated workflows and improving efficiency.
 
 ## 📌 What is MCP?
