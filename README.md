@@ -10,8 +10,10 @@
 > - Selections are now passed to Tekla as the .NET `ArrayList` it expects, instead of a Python list.
 > - The server can be started from any folder, and `mcp` is held below 2.0, which the server does not support.
 > - Tools that are not built yet now say so. They used to report success.
+> - Added Tekla Structures 2026 support, and fixed the model name and part weight.
+> - `zoom_to_selection` now works.
 >
-> These changes are tested with stand-ins for Tekla, not against a running copy of Tekla Structures.
+> Selection by filter and GUID, element properties and zoom were checked against Tekla Structures 2026 (Education). Setting attributes and adding or removing components have not been checked live.
 
 This server facilitates interaction with Tekla Structures, helping users speed up modeling processes. It acts as a bridge between users and Tekla, enabling automated workflows and improving efficiency.
 
@@ -67,7 +69,7 @@ C:\Users\<User>\AppData\Local\Programs\Python\Python311\Lib\site-packages\clr
 
 ### 2. Configure Settings
 
-The configuration files are already set up for **Tekla 2023**. If you need to adjust paths:
+The configuration files are set up for **Tekla 2026**. If you need to adjust paths:
 
 1. Edit `config/settings.json`:
 ```json

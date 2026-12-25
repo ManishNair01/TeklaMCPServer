@@ -5,7 +5,7 @@
 Your Tekla MCP Server is **fully configured and working**!
 
 - ✅ All dependencies installed
-- ✅ Configuration set for Tekla 2023 at `C:\TeklaStructures\2023.0`
+- ✅ Configuration set for Tekla 2026 at `C:\Program Files\Tekla Structures\2026.0`
 - ✅ All 36 unit tests passing
 - ✅ Direct Python API connection verified
 
@@ -99,7 +99,7 @@ The server will:
 5. **select_elements_by_guid** - Select by GUID
 6. **select_elements_assemblies_or_main_parts** - Get assemblies/main parts *(not implemented yet)*
 7. **draw_elements_labels** - Draw property labels on elements *(not implemented yet)*
-8. **zoom_to_selection** - Zoom view to selection *(not implemented yet)*
+8. **zoom_to_selection** - Zoom view to selection
 9. **show_only_selected** - Show only selected elements *(not implemented yet)*
 10. **cut_elements_with_zero_class_parts** - Boolean operations *(not implemented yet)*
 11. **convert_cut_parts_to_real_parts** - Convert cut geometry *(not implemented yet)*
