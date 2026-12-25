@@ -2,11 +2,12 @@
 
 import sys
 import os
+import glob
 from operator import attrgetter
 from typing import List, Optional, Dict, Any, Tuple
 import clr
 import System
-from System.Collections import ArrayList
+from System.Collections import ArrayList, Hashtable
 
 from models import Settings, ElementFilter, ElementProperties, ElementTypes
 from exporters import PartRecord, SolidRecord, orient_face
@@ -44,6 +45,11 @@ PART_FIELDS = {
     "material": attrgetter("Material.MaterialString"),
     "finish": attrgetter("Finish"),
 }
+
+
+def _keys(table) -> List:
+    """The keys of a .NET Hashtable (or of a dict)."""
+    return list(table.Keys) if hasattr(table, "Keys") else list(table)
 
 
 class TeklaConnectionError(Exception):
@@ -179,8 +185,8 @@ class TeklaUtils:
             box = self.TSG.AABB(self.TSG.Point(*low), self.TSG.Point(*high))
 
             handler = self.TSM.UI.ViewHandler
-            views = (self._list_views(handler.GetSelectedViews())
-                     or self._list_views(handler.GetVisibleViews()))
+            views = (self._read_all(handler.GetSelectedViews())
+                     or self._read_all(handler.GetVisibleViews()))
             zoomed = sum(bool(handler.ZoomToBoundingBox(view, box))
                          for view in views)
         except Exception as e:
@@ -193,12 +199,12 @@ class TeklaUtils:
         return zoomed
 
     @staticmethod
-    def _list_views(enumerator) -> List:
-        """Read a Tekla view enumerator into a list."""
-        views = []
+    def _read_all(enumerator) -> List:
+        """Read a Tekla enumerator into a list."""
+        items = []
         while enumerator.MoveNext():
-            views.append(enumerator.Current)
-        return views
+            items.append(enumerator.Current)
+        return items
 
     def select_objects(self, objects: List) -> bool:
         """
@@ -525,6 +531,80 @@ class TeklaUtils:
         except Exception as e:
             raise TeklaAPIError(f"Failed to check numbering: {str(e)}")
 
+    def select_by_filter_name(self, filter_name: str) -> int:
+        """
+        Select what a saved Tekla selection filter matches.
+
+        If nothing matches, the current selection is left as it is.
+
+        Args:
+            filter_name: Name of a saved filter, without ".SObjGrp"
+
+        Returns:
+            Number of objects selected
+
+        Raises:
+            ValueError: If there is no filter with that name
+        """
+        folders = self._settings_folders()
+        if not any(os.path.isfile(os.path.join(folder, f"{filter_name}.SObjGrp"))
+                   for folder in folders):
+            known = sorted({os.path.splitext(os.path.basename(path))[0]
+                            for folder in folders
+                            for path in glob.glob(os.path.join(
+                                glob.escape(folder), "*.SObjGrp"))})
+            raise ValueError(f"There is no selection filter {filter_name!r}. "
+                             f"Known filters: {', '.join(known) or 'none found'}.")
+
+        try:
+            selector = self.model.GetModelObjectSelector()
+            matches = self._read_all(selector.GetObjectsByFilterName(filter_name))
+            if not matches:
+                return 0
+            self.select_objects(matches)
+            return len(self.get_selected_objects())
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to apply filter {filter_name!r}: {str(e)}")
+
+    def show_only_selected(self, unselected: str = "hidden") -> int:
+        """
+        Show only the selected objects in the current view.
+
+        Only the view changes, never the model.
+
+        Args:
+            unselected: What happens to everything else: "hidden",
+                        "transparent" or "sticks"
+
+        Returns:
+            Number of selected objects
+
+        Raises:
+            ValueError: If nothing is selected or the mode is unknown
+            TeklaAPIError: If no model view is active
+        """
+        modes = {"hidden": "Hidden", "transparent": "Transparent",
+                 "sticks": "AsSticks"}
+        if unselected not in modes:
+            raise ValueError(f"Unknown mode {unselected!r}. "
+                             f"Use one of: {', '.join(modes)}.")
+        count = len(self.get_selected_objects())
+        if not count:
+            raise ValueError("Nothing is selected. Select objects first.")
+
+        try:
+            view = self.TSM.UI.ViewHandler.GetActiveView()
+            if view is not None:
+                operation = self.TSO.Operation
+                # Returns nothing, so there is no result to check
+                operation.ShowOnlySelected(
+                    getattr(operation.UnselectedModeEnum, modes[unselected]))
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to show only the selection: {str(e)}")
+        if view is None:
+            raise TeklaAPIError("No model view is active.")
+        return count
+
     def get_element_properties(self, obj) -> ElementProperties:
         """
         Get properties of a Tekla element.
@@ -679,14 +759,18 @@ class TeklaUtils:
 
     def _setting_exists(self, number: int, name: str) -> bool:
         """Whether a saved setting (name.j<number>) is where Tekla looks."""
+        return any(os.path.isfile(os.path.join(folder, f"{name}.j{number}"))
+                   for folder in self._settings_folders())
+
+    def _settings_folders(self) -> List[str]:
+        """The folders Tekla reads saved settings and filters from."""
         model = self.model.GetInfo().ModelPath
         folders = [os.path.join(model, "attributes"), model]
         for option in ("XS_PROJECT", "XS_FIRM", "XS_SYSTEM"):
             found, value = self.TS.TeklaStructuresSettings.GetAdvancedOption(option, "")
             if found:
                 folders += [folder for folder in value.split(";") if folder]
-        return any(os.path.isfile(os.path.join(folder, f"{name}.j{number}"))
-                   for folder in folders)
+        return folders
 
     def _get_part(self, guid: str):
         """The part with this GUID. Raises ValueError if there is none."""
@@ -806,10 +890,9 @@ class TeklaUtils:
             Dictionary of attribute names and values
         """
         try:
-            attributes = {}
-            # Implementation depends on Tekla API for getting all UDAs
-            # This is a simplified version
-            return attributes
+            # .NET ref parameter: pythonnet hands back the filled table
+            _, values = obj.GetAllUserProperties(Hashtable())
+            return {str(key): values[key] for key in _keys(values)}
         except Exception as e:
             raise TeklaAPIError(f"Failed to get UDAs: {str(e)}")
 

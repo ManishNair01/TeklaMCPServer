@@ -12,7 +12,7 @@
 > - Tools that are not built yet now say so. They used to report success.
 > - Added Tekla Structures 2026 support, and fixed the model name and part weight.
 > - `zoom_to_selection` now works.
-> - Added `export_to_csv`, `export_to_xlsx`, `export_to_step`, `export_to_ifc` and `generate_reports`.
+> - Added `create_connection`, `export_to_csv`, `export_to_xlsx`, `export_to_step`, `export_to_ifc` and `generate_reports`.
 >
 > Selection by filter and GUID, element properties and zoom were checked against Tekla Structures 2026 (Education). Setting attributes and adding or removing components have not been checked live.
 
@@ -34,16 +34,16 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `remove_components` | Remove Tekla components from selected elements |
 | `create_connection` | Connect a main part and secondary parts with a Tekla connection |
 | `select_elements_by_filter` | Select parts by type, name, profile, material, finish, phase |
-| `select_elements_by_filter_name` | Select elements using predefined filter names *(not implemented yet)* |
+| `select_elements_by_filter_name` | Select what a saved Tekla selection filter matches |
 | `select_elements_by_guid` | Select elements by their GUID |
 | `select_elements_assemblies_or_main_parts` | Get assemblies or main parts of selected elements *(not implemented yet)* |
 | `draw_elements_labels` | Draw temporary labels showing element properties *(not implemented yet)* |
 | `zoom_to_selection` | Zoom view to fit selected elements |
-| `show_only_selected` | Show only selected elements in active view *(not implemented yet)* |
+| `show_only_selected` | Show only selected elements in the active view |
 | `cut_elements_with_zero_class_parts` | Perform boolean cuts using class 0 elements *(not implemented yet)* |
 | `convert_cut_parts_to_real_parts` | Convert cut geometry to real model parts *(not implemented yet)* |
 | `set_elements_udas` | Set custom attributes on selected elements |
-| `get_all_elements_udas` | Retrieve all custom attributes from elements *(not implemented yet)* |
+| `get_all_elements_udas` | Retrieve all custom attributes from elements |
 | `get_elements_properties` | Get detailed element properties including weight and custom fields |
 | `export_to_csv` | Part list and section/plate totals as CSV |
 | `export_to_xlsx` | Part list and totals as an Excel workbook |
