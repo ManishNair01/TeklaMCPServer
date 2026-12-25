@@ -92,8 +92,8 @@ The server will:
 
 ## 📋 Available Tools (20 total)
 
-1. **put_components** - Insert components to selected elements
-2. **remove_components** - Remove components from elements
+1. **put_components** - Put a detail such as a base plate on beams or columns
+2. **remove_components** - Remove components by name or number
 3. **select_elements_by_filter** - Select by type, profile, material, etc.
 4. **select_elements_by_filter_name** - Use a saved selection filter
 5. **select_elements_by_guid** - Select by GUID

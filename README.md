@@ -14,7 +14,7 @@
 > - `zoom_to_selection` now works.
 > - Added `create_connection`, `export_to_csv`, `export_to_xlsx`, `export_to_step`, `export_to_ifc` and `generate_reports`.
 >
-> Selection by filter and GUID, element properties, setting attributes and zoom were checked against Tekla Structures 2026 (Education). Adding and removing components have not been checked live.
+> Selection by filter and GUID, element properties, setting attributes, adding and removing components and zoom were checked against Tekla Structures 2026 (Education).
 
 This server facilitates interaction with Tekla Structures, helping users speed up modeling processes. It acts as a bridge between users and Tekla, enabling automated workflows and improving efficiency.
 
@@ -30,8 +30,8 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 
 | Tool | Description |
 |------|-------------|
-| `put_components` | Insert Tekla components into selected elements with custom properties |
-| `remove_components` | Remove Tekla components from selected elements |
+| `put_components` | Put a one-part detail, such as a base plate, on selected beams or columns |
+| `remove_components` | Remove components from selected elements by name or number |
 | `create_connection` | Connect a main part and secondary parts with a Tekla connection |
 | `select_elements_by_filter` | Select parts by type, name, profile, material, finish, phase |
 | `select_elements_by_filter_name` | Select what a saved Tekla selection filter matches |

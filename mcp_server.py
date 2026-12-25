@@ -101,40 +101,55 @@ async def list_tools() -> List[Tool]:
     tools = [
         Tool(
             name="put_components",
-            description="Insert Tekla components into the selected elements. "
-                       "Supports intelligent components like Lifting Anchor with automatic placement calculations.",
+            description="CHANGES THE MODEL. Put a one-part detail, such as base plate 1047 or 1014, "
+                       "on each selected beam or column, at its start or end. For a connection "
+                       "between parts use create_connection.",
             inputSchema={
                 "type": "object",
                 "properties": {
+                    "component_number": {
+                        "type": "integer",
+                        "description": "Tekla component number, such as 1047"
+                    },
                     "component_name": {
                         "type": "string",
-                        "description": "Name of the component to insert"
+                        "description": "Name to give it, so it can be removed by name (optional)"
                     },
-                    "component_number": {
+                    "at": {
                         "type": "string",
-                        "description": "Component catalog number (optional)"
+                        "enum": ["start", "end"],
+                        "description": "Which end of the part; a column's start is usually its foot",
+                        "default": "start"
+                    },
+                    "attributes_file": {
+                        "type": "string",
+                        "description": "Saved setting to use, such as 'standard' (optional)"
                     },
                     "custom_attributes": {
                         "type": "object",
-                        "description": "Custom attributes for the component (optional)",
+                        "description": "Attribute values to set on the component (optional)",
                         "additionalProperties": True
                     }
                 },
-                "required": ["component_name"]
+                "required": ["component_number"]
             }
         ),
         Tool(
             name="remove_components",
-            description="Remove Tekla components with specified name from the selected elements.",
+            description="CHANGES THE MODEL. Remove the components on the selected parts that match "
+                       "a name, a number or both.",
             inputSchema={
                 "type": "object",
                 "properties": {
                     "component_name": {
                         "type": "string",
                         "description": "Name of the component to remove"
+                    },
+                    "component_number": {
+                        "type": "integer",
+                        "description": "Number of the component to remove"
                     }
-                },
-                "required": ["component_name"]
+                }
             }
         ),
         Tool(
@@ -494,21 +509,39 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
 
 # Tool implementation functions
 async def put_components(args: Dict[str, Any]) -> str:
-    """Insert components into selected elements."""
-    component_name = args["component_name"]
-    component_number = args.get("component_number")
-    custom_attrs = args.get("custom_attributes", {})
-    
+    """Put a detail on each selected beam or column."""
+    number = int(args["component_number"])
+    name = args.get("component_name") or f"Component {number}"
+
     selected = tekla_utils.get_selected_objects()
     if not selected:
         return "No elements selected. Please select elements first."
-    
-    success_count = 0
+
+    done, empty, refused = [], 0, []
     for obj in selected:
-        if tekla_utils.insert_component(obj, component_name, component_number, custom_attrs):
-            success_count += 1
-    
-    return f"Inserted '{component_name}' component into {success_count}/{len(selected)} elements."
+        try:
+            result = tekla_utils.insert_detail(
+                obj, number, name, args.get("at", "start"),
+                args.get("attributes_file"), args.get("custom_attributes"))
+        except ValueError as e:
+            refused.append(str(e))
+            continue
+        if result:
+            done.append(result)
+        else:
+            empty += 1
+
+    reply = f"Put component {number} on {len(done)} of {len(selected)} selected object(s)."
+    for status in ("warning", "error"):
+        count = sum(result["status"] == status for result in done)
+        if count:
+            reply += f" Tekla reports {status.upper()} status on {count}: check them."
+    if empty:
+        reply += (f" It built nothing on {empty}, so it was removed there: the number "
+                  "may not suit the part, or may not be a one-part detail.")
+    if refused:
+        reply += f" Skipped {len(refused)}: {' '.join(sorted(set(refused)))}"
+    return reply
 
 
 async def create_connection(args: Dict[str, Any]) -> str:
@@ -537,18 +570,19 @@ async def create_connection(args: Dict[str, Any]) -> str:
 
 async def remove_components(args: Dict[str, Any]) -> str:
     """Remove components from selected elements."""
-    component_name = args["component_name"]
-    
     selected = tekla_utils.get_selected_objects()
     if not selected:
         return "No elements selected. Please select elements first."
-    
-    success_count = 0
-    for obj in selected:
-        if tekla_utils.remove_component(obj, component_name):
-            success_count += 1
-    
-    return f"Removed '{component_name}' component from {success_count} elements."
+
+    number = args.get("component_number")
+    removed, others = tekla_utils.remove_components(
+        selected, args.get("component_name"), None if number is None else int(number))
+    if removed:
+        return f"Removed {removed} component(s)."
+    if others:
+        return ("Nothing was removed. No component matched; the selection has: "
+                f"{', '.join(others)}.")
+    return "Nothing was removed. The selection has no components."
 
 
 async def select_elements_by_filter(args: Dict[str, Any]) -> str:

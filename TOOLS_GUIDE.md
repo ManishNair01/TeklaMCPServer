@@ -177,8 +177,15 @@ A filter can match more than its name suggests: Tekla's `beam_filter`, for one, 
 
 - The reply gives Tekla's status (OK, warning or failed) and how many plates, bolt groups and welds were made. A warning usually means something such as bolt spacing needs checking in the model.
 - A connection that makes no plates, bolts or welds is removed and reported as an error.
-- To remove a connection, select the main part and use `remove_components` with the connection's name.
+- To remove a connection, select the main part and use `remove_components` with the connection's name or number.
 - Asking twice for the same parts makes two connections on top of each other.
+
+### Details on one part
+
+`put_components` puts a detail on each selected beam or column, at its `start` (usually a column's foot) or `end`. It takes a `component_number`, with an optional `component_name`, `attributes_file` and `custom_attributes`. Checked live: 1047 and 1014 on a column.
+
+- A number that builds nothing on the part (1004 did) is removed again and reported.
+- An `attributes_file` that does not exist is refused, because Tekla would silently use its defaults.
 
 ---
 

@@ -24,7 +24,7 @@ MATERIAL_TYPES = {
 
 
 # Shear connection numbers. Tekla leaves a connection unnamed unless it is given
-# one, and remove_components finds them by name.
+# one, and remove_components can then find them by name.
 CONNECTION_NAMES = {
     141: "Clip angle",
     142: "Two sided end plate",
@@ -1076,73 +1076,103 @@ class TeklaUtils:
             raise ValueError(f"No part with GUID {guid} in the model.")
         return obj
 
-    def insert_component(self, primary_object, component_name: str, 
-                        component_number: Optional[str] = None,
-                        attributes: Optional[Dict[str, Any]] = None) -> bool:
+    def insert_detail(self, part, number: int, name: str, at: str = "start",
+                      attributes_file: Optional[str] = None,
+                      attributes: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
         """
-        Insert a component to a primary object.
-        
-        Args:
-            primary_object: Tekla object to attach component to
-            component_name: Name of the component
-            component_number: Component catalog number
-            attributes: Custom attributes for the component
-            
-        Returns:
-            True if insertion was successful
-        """
-        try:
-            # Create component
-            component = self.TSM.Component()
-            component.Name = component_name
-            
-            if component_number:
-                component.Number = int(component_number)
-            
-            component.PrimaryObject = primary_object
-            
-            # Set custom attributes if provided
-            if attributes:
-                for key, value in attributes.items():
-                    component.SetAttribute(key, value)
-            
-            # Insert component
-            result = component.Insert()
-            
-            if result:
-                self.model.CommitChanges()
-            
-            return result
-        except Exception as e:
-            raise TeklaAPIError(f"Failed to insert component: {str(e)}")
+        Put a detail (a component on one part at one point) on a beam or column.
 
-    def remove_component(self, obj, component_name: str) -> bool:
-        """
-        Remove components with specific name from an object.
-        
         Args:
-            obj: Tekla object to remove components from
-            component_name: Name of components to remove
-            
+            part: The part that gets the detail
+            number: Component number, such as 1047 (a base plate)
+            name: Name to give it, so it can be found again
+            at: "start" or "end" of the part
+            attributes_file: Name of a saved setting, such as "standard"
+            attributes: Attribute values to set on it
+
         Returns:
-            True if removal was successful
+            Its "status" and how many objects it "built", or None if Tekla
+            built nothing (the empty detail is removed)
+
+        Raises:
+            ValueError: If the part or the setting cannot be used
+                        (the model is not changed)
         """
+        if at not in ("start", "end"):
+            raise ValueError("'at' must be 'start' or 'end'.")
+        point = getattr(part, "StartPoint" if at == "start" else "EndPoint", None)
+        if point is None:
+            raise ValueError("Put details on a beam or column; this object has no ends.")
+        # Tekla "loads" a setting that does not exist and uses its defaults
+        if attributes_file and not self._setting_exists(number, attributes_file):
+            raise ValueError(f"There is no setting {attributes_file!r} for component "
+                             f"{number}. Nothing was changed.")
+
         try:
-            # Get all components attached to object
-            components = obj.GetComponents()
-            removed = False
-            
-            for component in components:
-                if component.Name == component_name:
-                    component.Delete()
-                    removed = True
-            
+            detail = self.TSM.Detail()
+            detail.Number = number
+            detail.Name = name
+            if attributes_file:
+                detail.LoadAttributesFromFile(attributes_file)
+            for key, value in (attributes or {}).items():
+                detail.SetAttribute(key, value)
+            detail.SetPrimaryObject(part)
+            detail.SetReferencePoint(point)
+
+            if not detail.Insert():
+                return None
+            self.model.CommitChanges()
+            detail.Select()  # Tekla sets the status while creating it
+
+            # Control points alone mean the number does not suit this part
+            built = sum(not isinstance(child, self.TSM.ControlPoint)
+                        for child in self._read_all(detail.GetChildren()))
+            if not built:
+                detail.Delete()
+                self.model.CommitChanges()
+                return None
+            status = str(detail.Status).replace("STATUS_", "").lower()
+            return {"status": status, "built": built}
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to insert component {number}: {str(e)}")
+
+    def remove_components(self, parts: List, name: Optional[str] = None,
+                          number: Optional[int] = None) -> Tuple[int, List[str]]:
+        """
+        Remove the components on these parts that match the name and number.
+
+        Args:
+            parts: Objects to look at; those that are not parts are skipped
+            name: Component name, matched ignoring case
+            number: Component number
+
+        Returns:
+            How many were removed, and what else was found on the parts
+
+        Raises:
+            ValueError: If neither a name nor a number is given
+        """
+        if not name and number is None:
+            raise ValueError("Give a component name or a component number.")
+        try:
+            found = {}
+            for part in parts:
+                if hasattr(part, "GetComponents"):
+                    for component in self._read_all(part.GetComponents()):
+                        found[component.Identifier.ID] = component
+
+            removed, others = 0, []
+            for component in found.values():
+                if ((name and component.Name.casefold() != name.casefold())
+                        or (number is not None and component.Number != number)):
+                    others.append(f"{component.Number} '{component.Name}'")
+                elif component.Delete():
+                    removed += 1
             if removed:
                 self.model.CommitChanges()
-            
-            return removed
+            return removed, others
         except Exception as e:
-            raise TeklaAPIError(f"Failed to remove component: {str(e)}")
+            raise TeklaAPIError(f"Failed to remove components: {str(e)}")
 
     def set_user_defined_attribute(self, obj, attribute_name: str, 
                                    value: Any,
