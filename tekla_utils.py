@@ -485,6 +485,32 @@ class TeklaUtils:
     def _modified_time(path: str) -> Optional[int]:
         return os.stat(path).st_mtime_ns if os.path.exists(path) else None
 
+    def create_report(self, template: str, path: str,
+                      selected_only: bool = False) -> bool:
+        """
+        Ask Tekla for a report from a template in the model or template folder.
+
+        Tekla writes the file in the background, so it may not exist yet when
+        this returns. Does not change the model.
+
+        Returns:
+            True if Tekla accepted the request
+        """
+        operation = self.TSO.Operation
+        create = (operation.CreateReportFromSelected if selected_only
+                  else operation.CreateReportFromAll)
+        try:
+            return bool(create(template, path, "", "", ""))
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to create report {template!r}: {str(e)}")
+
+    def is_numbering_up_to_date(self) -> bool:
+        """False if parts or assemblies still need numbering."""
+        try:
+            return bool(self.TSO.Operation.IsNumberingUpToDateAll())
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to check numbering: {str(e)}")
+
     def get_element_properties(self, obj) -> ElementProperties:
         """
         Get properties of a Tekla element.

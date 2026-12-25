@@ -101,6 +101,25 @@ Exports only read the model; they never change it.
 
 ---
 
+## 🧾 Reports
+
+`generate_reports` runs Tekla report templates (`.rpt`) and saves the results in the model's `Reports` folder. Ask, for example, "generate all the reports" or "generate the bolt list".
+
+1. Copy your `.rpt` templates into the model folder.
+2. Run numbering in Tekla. Without it, position numbers show as `(?)` and reports grouped by position are wrong.
+3. Ask for the reports.
+
+| Argument | Default | Meaning |
+|----------|---------|---------|
+| `templates` | all in the model folder | Template names, with or without `.rpt` |
+| `selected_only` | `false` | `true` reports on the selected objects only |
+
+- A template named `Name.xls.rpt` produces `Name.xls`; other templates produce `Name.xsr`, a text file.
+- A report with the same name is replaced, as in Tekla's report dialog.
+- What a report contains is decided by its template.
+
+---
+
 ## 📋 Typical Workflows
 
 ### Workflow 1: Quick Element Check
