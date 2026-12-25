@@ -1,5 +1,7 @@
 """Write model data to CSV, XLSX and STEP files.
 
+IFC is not written here: Tekla has its own exporter (TeklaUtils.export_ifc).
+
 Nothing here talks to Tekla: TeklaUtils reads the model into PartRecord objects
 and face lists, and these functions turn them into files.
 """
@@ -57,12 +59,13 @@ def resolve_export_path(file_path: Optional[str], default_dir: str,
     elif given != extension and not (extension == ".step" and given == ".stp"):
         raise ValueError(f"The file name must end in {extension}, not {given}.")
 
-    _check_free(path, overwrite)
+    check_free(path, overwrite)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return path
 
 
-def _check_free(path: str, overwrite: bool) -> None:
+def check_free(path: str, overwrite: bool) -> None:
+    """Refuse to replace a file unless overwrite is set."""
     if os.path.exists(path) and not overwrite:
         raise ValueError(f"{path} already exists. Choose another name or set "
                          "overwrite to true.")
@@ -157,7 +160,7 @@ def write_csv(records: Sequence[PartRecord], path: str,
         The two paths written
     """
     totals_path = totals_path_for(path)
-    _check_free(totals_path, overwrite)
+    check_free(totals_path, overwrite)
     _write_csv_file(path, PART_COLUMNS, [_part_row(r) for r in _sorted(records)])
     _write_csv_file(totals_path, TOTAL_COLUMNS,
                     section_totals(records) + plate_totals(records)

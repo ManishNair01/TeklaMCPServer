@@ -87,11 +87,13 @@ class TeklaUtils:
             import Tekla.Structures as TS
             import Tekla.Structures.Geometry3d as TSG
             import Tekla.Structures.Catalogs as TSC
+            import Tekla.Structures.Model.Operations as TSO
 
             self.TSM = TSM
             self.TS = TS
             self.TSG = TSG
             self.TSC = TSC
+            self.TSO = TSO
             
         except Exception as e:
             raise TeklaConnectionError(f"Failed to load Tekla assemblies: {str(e)}")
@@ -416,6 +418,72 @@ class TeklaUtils:
         # Orient against the face normal before leaving work plane coordinates
         normal = (face.Normal.X, face.Normal.Y, face.Normal.Z)
         return [[moved[p] for p in loop] for loop in orient_face(loops, normal)]
+
+    def export_ifc(self, path: str, whole_model: bool = False) -> bool:
+        """
+        Write an IFC4 Reference View file with Tekla's own IFC exporter.
+
+        Exports the whole model, or whatever is selected in Tekla. Does not
+        change the model.
+
+        Args:
+            path: Full path of the .ifc file
+
+        Returns:
+            True if Tekla's default property sets, which carry weights and
+            other quantities, were found and included
+
+        Raises:
+            TeklaAPIError: If Tekla does not write the file
+        """
+        operation = self.TSO.Operation
+        property_file = self._ifc_property_file()
+        written_before = self._modified_time(path)
+        try:
+            flags = operation.IFCExportFlags()
+            flags.IsBoltsEnabled = True
+            flags.IsWeldsEnabled = True
+            flags.IsRebarsEnabled = True
+            flags.IncludeAssemblyHierarchy = True
+
+            property_sets = System.Collections.Generic.List[System.String]()
+            if property_file:
+                property_sets.Add(property_file)
+
+            export = (operation.CreateIFC4ExportFromAll if whole_model
+                      else operation.CreateIFC4ExportFromSelected)
+            exported = export(
+                path,
+                operation.IFCExportViewTypeEnum.REFERENCE_VIEW,
+                operation.IFCExportVersionEnum.IFC4,
+                System.Collections.Generic.List[System.String](),  # no overrides
+                property_sets,
+                operation.ExportBasePoint.GLOBAL,
+                "__Name__",       # layer names
+                "ByObjectClass",  # colours
+                flags,
+                "")               # no base point
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to export IFC: {str(e)}")
+
+        if not exported or self._modified_time(path) in (None, written_before):
+            raise TeklaAPIError("Tekla did not write the IFC file. "
+                                "See Tekla's session history log.")
+        return property_file is not None
+
+    def _ifc_property_file(self) -> Optional[str]:
+        """Tekla's default IFC4 Reference View property sets, if installed."""
+        found, data_dir = self.TS.TeklaStructuresSettings.GetAdvancedOption(
+            "XSDATADIR", System.String(""))
+        if not found:
+            return None
+        path = os.path.join(data_dir, "Environments", "common", "collaboration",
+                            "ifc", "Reference view default properties (IFC4).xml")
+        return path if os.path.isfile(path) else None
+
+    @staticmethod
+    def _modified_time(path: str) -> Optional[int]:
+        return os.stat(path).st_mtime_ns if os.path.exists(path) else None
 
     def get_element_properties(self, obj) -> ElementProperties:
         """

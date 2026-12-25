@@ -65,8 +65,9 @@ These are MCP server tools: ask your MCP client, for example "export the whole m
 | `export_to_csv` | `<name>.csv` (part list) and `<name>_totals.csv` |
 | `export_to_xlsx` | One workbook with sheets `Parts`, `Section totals`, `Plate totals`, `Summary` |
 | `export_to_step` | One STEP AP214 file with a named solid for each part |
+| `export_to_ifc` | One IFC4 (Reference View) file, written by Tekla |
 
-All three take the same optional arguments:
+All four take the same optional arguments:
 
 | Argument | Default | Meaning |
 |----------|---------|---------|
@@ -87,6 +88,12 @@ All three take the same optional arguments:
 - Units are mm in the model's global coordinates. Cuts and bolt holes are included.
 - Faces are flat, so curved surfaces come out as facets.
 - Bolts, welds and reinforcement are left out. There are no colours or assembly structure.
+
+**IFC:**
+- Uses Tekla's own IFC exporter through the Open API, so it carries bolts, welds, assemblies, materials and Tekla's default property sets, including weights.
+- With `whole_model` false, Tekla exports what is selected, so bolts are included only if they are selected.
+- Tekla decides the IFC type from how a part was modelled: a footing modelled as a column comes out as `IfcColumn`.
+- Tekla also writes `<name>.htm` (export log), `<name>.partReport` and `ifc4export.js` beside the file.
 
 Exports only read the model; they never change it.
 

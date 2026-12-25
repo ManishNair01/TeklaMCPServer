@@ -349,6 +349,14 @@ async def list_tools() -> List[Tool]:
                        "are left out. Exports the selected parts unless whole_model is true.",
             inputSchema={"type": "object", "properties": EXPORT_ARGUMENTS}
         ),
+        Tool(
+            name="export_to_ifc",
+            description="Export to IFC4 (Reference View) with Tekla's own IFC exporter, including "
+                       "bolts, welds, assemblies and weights. Exports what is selected in Tekla "
+                       "unless whole_model is true. Tekla also writes its export log (.htm, "
+                       "ifc4export.js) and a part report beside the file.",
+            inputSchema={"type": "object", "properties": EXPORT_ARGUMENTS}
+        ),
     ]
 
     for tool in tools:
@@ -405,6 +413,8 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await export_to_xlsx(arguments)
     elif name == "export_to_step":
         return await export_to_step(arguments)
+    elif name == "export_to_ifc":
+        return await export_to_ifc(arguments)
     else:
         return f"Unknown tool: {name}"
 
@@ -556,6 +566,24 @@ async def export_to_xlsx(args: Dict[str, Any]) -> str:
     records = tekla_utils.get_part_records(parts)
     exporters.write_xlsx(records, path)
     return _part_list_summary(records, [path])
+
+
+async def export_to_ifc(args: Dict[str, Any]) -> str:
+    """Export to IFC with Tekla's exporter."""
+    parts, path = _prepare_export(args, ".ifc")
+    # Tekla also writes a log and a part report named after the file
+    for extension in (".htm", ".partReport"):
+        exporters.check_free(os.path.splitext(path)[0] + extension,
+                             args.get("overwrite", False))
+
+    whole_model = args.get("whole_model", False)
+    has_properties = tekla_utils.export_ifc(path, whole_model)
+    what = "the whole model" if whole_model else "the selection"
+    reply = f"Exported {what} ({len(parts)} parts) to IFC4:\n  {path}\n"
+    if not has_properties:
+        reply += ("Warning: Tekla's default IFC property file was not found, so the file "
+                  "has no weights or other property sets.\n")
+    return reply
 
 
 async def export_to_step(args: Dict[str, Any]) -> str:

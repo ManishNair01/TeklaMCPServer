@@ -13,7 +13,7 @@ import exporters
 import mcp_server
 from exporters import PartRecord, SolidRecord
 from models import Settings
-from tekla_utils import TeklaUtils
+from tekla_utils import TeklaUtils, TeklaAPIError
 
 
 def record(name="BEAM", profile="ISMB300", material_type="Steel", length=6000.0,
@@ -273,6 +273,56 @@ class TestReadParts:
 
 
 @pytest.fixture
+def ifc_utils(utils, tmp_path):
+    """TeklaUtils whose IFC exporter writes a stub file."""
+    operation = Mock()
+
+    def write(path, *args):
+        with open(path, "w") as f:
+            f.write("ISO-10303-21;")
+        return True
+
+    operation.CreateIFC4ExportFromAll.side_effect = write
+    operation.CreateIFC4ExportFromSelected.side_effect = write
+    utils.TSO = SimpleNamespace(Operation=operation)
+    utils.TS = SimpleNamespace(TeklaStructuresSettings=SimpleNamespace(
+        GetAdvancedOption=lambda name, default: (True, str(tmp_path))))
+    return utils
+
+
+def add_ifc_property_file(data_dir):
+    folder = data_dir / "Environments" / "common" / "collaboration" / "ifc"
+    folder.mkdir(parents=True)
+    (folder / "Reference view default properties (IFC4).xml").write_text("<x/>")
+
+
+class TestIfc:
+    @pytest.mark.parametrize("whole_model, method", [
+        (True, "CreateIFC4ExportFromAll"), (False, "CreateIFC4ExportFromSelected")])
+    def test_uses_tekla_exporter_with_its_property_sets(
+            self, ifc_utils, tmp_path, whole_model, method):
+        add_ifc_property_file(tmp_path)
+
+        assert ifc_utils.export_ifc(str(tmp_path / "a.ifc"), whole_model) is True
+
+        args = getattr(ifc_utils.TSO.Operation, method).call_args.args
+        assert args[0] == str(tmp_path / "a.ifc")
+        assert [p.rsplit("\\", 1)[-1].rsplit("/", 1)[-1] for p in args[4]] == [
+            "Reference view default properties (IFC4).xml"]
+
+    def test_says_when_the_property_file_is_missing(self, ifc_utils, tmp_path):
+        assert ifc_utils.export_ifc(str(tmp_path / "a.ifc")) is False
+
+    @pytest.mark.parametrize("returned", [True, False])
+    def test_no_new_file_is_an_error(self, ifc_utils, tmp_path, returned):
+        (tmp_path / "a.ifc").write_text("old")
+        operation = ifc_utils.TSO.Operation
+        operation.CreateIFC4ExportFromSelected.side_effect = lambda *args: returned
+        with pytest.raises(TeklaAPIError, match="did not write"):
+            ifc_utils.export_ifc(str(tmp_path / "a.ifc"))
+
+
+@pytest.fixture
 def server_tekla(monkeypatch, tmp_path):
     tekla = Mock()
     tekla.get_model_info.return_value = {"name": "Demo.db1", "path": str(tmp_path)}
@@ -291,9 +341,11 @@ class TestExportTools:
         ("export_to_csv", "Demo_*.csv"),
         ("export_to_xlsx", "Demo_*.xlsx"),
         ("export_to_step", "Demo_*.step"),
+        ("export_to_ifc", "Demo_*.ifc"),
     ])
     def test_writes_to_the_model_exports_folder(self, server_tekla, tmp_path,
                                                 name, pattern):
+        server_tekla.export_ifc.side_effect = lambda path, whole: open(path, "w").close()
         reply = self.call(name)
 
         written = list((tmp_path / "Exports").glob(pattern))
@@ -305,6 +357,14 @@ class TestExportTools:
         server_tekla.get_export_parts.assert_called_once_with(True)
         assert "Steel: 4 parts, 417.24 kg" in reply
 
+    def test_ifc_does_not_replace_teklas_side_files(self, server_tekla, tmp_path):
+        (tmp_path / "Exports").mkdir()
+        (tmp_path / "Exports" / "a.htm").write_text("keep")
+        with pytest.raises(ValueError, match="already exists"):
+            self.call("export_to_ifc", file_path="a.ifc")
+        server_tekla.export_ifc.assert_not_called()
+
     def test_tools_are_listed(self):
         names = {tool.name for tool in asyncio.run(mcp_server.list_tools())}
-        assert {"export_to_csv", "export_to_xlsx", "export_to_step"} <= names
+        assert {"export_to_csv", "export_to_xlsx", "export_to_step",
+                "export_to_ifc"} <= names

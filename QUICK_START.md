@@ -90,7 +90,7 @@ The server will:
 2. Connect to active Tekla model
 3. Wait for MCP client connections via stdio
 
-## 📋 Available Tools (17 total)
+## 📋 Available Tools (18 total)
 
 1. **put_components** - Insert components to selected elements
 2. **remove_components** - Remove components from elements
@@ -109,6 +109,7 @@ The server will:
 15. **export_to_csv** - Part list and totals as CSV
 16. **export_to_xlsx** - Part list and totals as an Excel workbook
 17. **export_to_step** - Part solids as a STEP file
+18. **export_to_ifc** - IFC4 from Tekla's own exporter
 
 ## ⚠️ Important Notes
 
