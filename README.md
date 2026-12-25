@@ -30,6 +30,7 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 
 | Tool | Description |
 |------|-------------|
+| `create_steel_members` | Create beams, columns and a grid from a list, such as one read from a drawing |
 | `put_components` | Put a one-part detail, such as a base plate, on selected beams or columns |
 | `remove_components` | Remove components from selected elements by name or number |
 | `create_connection` | Connect a main part and secondary parts with a Tekla connection |
@@ -51,7 +52,7 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `export_to_ifc` | IFC4 file from Tekla's own exporter |
 | `generate_reports` | Run the report templates in the model folder |
 
-See [TOOLS_GUIDE.md](TOOLS_GUIDE.md#-export-tools) for the export tools and [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
+See [TOOLS_GUIDE.md](TOOLS_GUIDE.md#-export-tools) for the export tools, [Members from a list](TOOLS_GUIDE.md#-members-from-a-list) for `create_steel_members` and [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
 
 ## 📋 Requirements
 

@@ -153,6 +153,40 @@ A filter can match more than its name suggests: Tekla's `beam_filter`, for one, 
 
 ---
 
+## 🏗️ Members from a list
+
+`create_steel_members` creates beams, columns and a grid from a list of members. It does not read drawings itself: the list is written from the drawing first, by you or by the AI client. One way is to attach the DWG to the model as a reference model and read it on screen.
+
+| Argument | Meaning |
+|----------|---------|
+| `members` | Each has `profile`, `material`, `start` and `end` as `[x, y, z]` in mm, and optionally `name`, `class`, `depth`, `plane`, `rotation` |
+| `members_file` | JSON file with `members` and optionally `grid` and `material`, instead of passing them |
+| `material` | Used for members without their own |
+| `grid` | `x`, `y`, `z` positions in rising order, with optional `x_labels`, `y_labels`, `z_labels` (no spaces) |
+| `replace_grid` | Delete the model's other grids |
+| `check_only` | Check the list and change nothing |
+| `remove_batch` | Delete the members one earlier call created |
+
+```json
+{
+  "material": "S355JR",
+  "grid": {"x": [0, 6000], "y": [0, 5000], "z": [0, 3000]},
+  "members": [
+    {"profile": "HEA300", "start": [0, 0, 0], "end": [0, 0, 3000], "name": "COLUMN"},
+    {"profile": "IPE300", "start": [0, 0, 3000], "end": [6000, 0, 3000], "depth": "behind"}
+  ]
+}
+```
+
+- Nothing is created if any profile, material or point is wrong.
+- For a level given as top of steel, use `depth: "behind"` so the beam hangs below its points.
+- A member whose ends differ only in height becomes a column.
+- `rotation` turns the profile, and the `depth` and `plane` offsets turn with it. To mirror an angle, swap its `start` and `end` instead.
+- Each call tags its members with the custom attribute `MCP_BATCH`. The reply gives the batch for `remove_batch`, which leaves the grid.
+- Members run from point to point: no cuts, trimming or connections are added.
+
+---
+
 ## 🔩 Connections
 
 `create_connection` joins one main part to one or more secondary parts with a Tekla system connection. Ask, for example, "connect the selected beam to this column with a fin plate".

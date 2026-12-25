@@ -7,6 +7,7 @@ enabling automated workflows and improved modeling efficiency.
 """
 
 import asyncio
+import json
 import sys
 import os
 from typing import Any, Dict, List, Optional
@@ -148,6 +149,56 @@ async def list_tools() -> List[Tool]:
                     "component_number": {
                         "type": "integer",
                         "description": "Number of the component to remove"
+                    }
+                }
+            }
+        ),
+        Tool(
+            name="create_steel_members",
+            description="CHANGES THE MODEL. Create beams and columns, and optionally a grid, from "
+                       "a list, such as one read from a drawing. The whole list is checked first "
+                       "and nothing is created if any entry is wrong. Coordinates are model "
+                       "millimetres. For a level given as top of steel, set depth to 'behind'.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "members": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "profile": {"type": "string"},
+                                "material": {"type": "string"},
+                                "start": {"type": "array", "items": {"type": "number"},
+                                          "description": "[x, y, z]"},
+                                "end": {"type": "array", "items": {"type": "number"},
+                                        "description": "[x, y, z]"},
+                                "name": {"type": "string"},
+                                "class": {"type": "string"},
+                                "depth": {"type": "string", "enum": ["middle", "front", "behind"]},
+                                "plane": {"type": "string", "enum": ["middle", "left", "right"]},
+                                "rotation": {"type": "number", "description": "Degrees"}
+                            },
+                            "required": ["profile", "start", "end"]
+                        }
+                    },
+                    "members_file": {
+                        "type": "string",
+                        "description": "JSON file with 'members' and optionally 'grid' and "
+                                       "'material', instead of passing them here"
+                    },
+                    "material": {"type": "string", "description": "For members without their own"},
+                    "grid": {
+                        "type": "object",
+                        "description": "x, y, z positions in mm, with x_labels, y_labels, z_labels"
+                    },
+                    "replace_grid": {"type": "boolean", "default": False,
+                                     "description": "Delete the model's other grids"},
+                    "check_only": {"type": "boolean", "default": False,
+                                   "description": "Check the list without changing the model"},
+                    "remove_batch": {
+                        "type": "string",
+                        "description": "Instead of creating, delete the members of this batch"
                     }
                 }
             }
@@ -467,6 +518,8 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await put_components(arguments)
     elif name == "create_connection":
         return await create_connection(arguments)
+    elif name == "create_steel_members":
+        return await create_steel_members(arguments)
     elif name == "remove_components":
         return await remove_components(arguments)
     elif name == "select_elements_by_filter":
@@ -542,6 +595,30 @@ async def put_components(args: Dict[str, Any]) -> str:
     if refused:
         reply += f" Skipped {len(refused)}: {' '.join(sorted(set(refused)))}"
     return reply
+
+
+async def create_steel_members(args: Dict[str, Any]) -> str:
+    """Create, check or remove members from a list."""
+    if args.get("remove_batch"):
+        count = tekla_utils.remove_members(args["remove_batch"])
+        return f"Removed {count} member(s) of batch {args['remove_batch']}."
+
+    data = {}
+    if args.get("members_file"):
+        with open(args["members_file"], encoding="utf-8") as handle:
+            data = json.load(handle)
+    data.update({key: args[key] for key in ("members", "grid", "material") if key in args})
+    default = {"material": data["material"]} if data.get("material") else {}
+    members = [{**default, **member} for member in data.get("members", [])]
+
+    result = tekla_utils.create_members(
+        members, data.get("grid"), check_only=args.get("check_only", False),
+        replace_grid=args.get("replace_grid", False))
+    grid = " and a grid" if result["grid"] else ""
+    if result["batch"] is None:
+        return f"Checked {result['members']} member(s){grid}: all can be created."
+    return (f"Created {result['members']} member(s){grid}. Batch: {result['batch']} "
+            "(pass it as remove_batch to delete the members).")
 
 
 async def create_connection(args: Dict[str, Any]) -> str:

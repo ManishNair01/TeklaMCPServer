@@ -3,6 +3,8 @@
 import sys
 import os
 import glob
+import re
+import time
 from operator import attrgetter
 from typing import List, Optional, Dict, Any, Tuple
 import clr
@@ -12,6 +14,9 @@ from System.Collections import ArrayList, Hashtable
 from models import Settings, ElementFilter, ElementProperties, ElementTypes
 from exporters import PartRecord, SolidRecord, orient_face
 
+
+# User attribute that marks what create_members made.
+MEMBER_BATCH = "MCP_BATCH"
 
 # Material catalog types, as named in exports.
 MATERIAL_TYPES = {
@@ -1173,6 +1178,180 @@ class TeklaUtils:
             return removed, others
         except Exception as e:
             raise TeklaAPIError(f"Failed to remove components: {str(e)}")
+
+    def create_members(self, members: List[Dict[str, Any]],
+                       grid: Optional[Dict[str, Any]] = None,
+                       batch: Optional[str] = None, check_only: bool = False,
+                       replace_grid: bool = False) -> Dict[str, Any]:
+        """
+        Create beams and columns from a list, with an optional grid.
+
+        Args:
+            members: Each has "profile", "material", "start" and "end" (model
+                     millimetres), and may have "name", "class", "depth"
+                     (middle, front or behind), "plane" (middle, left or right)
+                     and "rotation" (degrees)
+            grid: "x", "y" and "z" positions in millimetres, with optional
+                  "x_labels", "y_labels" and "z_labels"
+            batch: Tag written to each member, so remove_members can find them
+            check_only: Check the list and change nothing
+            replace_grid: Delete the model's other grids first
+
+        Returns:
+            How many "members" were created (or checked), their "batch", and
+            whether a "grid" was made
+
+        Raises:
+            ValueError: If anything in the list cannot be used
+                        (the model is not changed)
+        """
+        if not members:
+            raise ValueError("The member list is empty.")
+        specs = self._member_specs(members)
+        grid_values = self._grid_values(grid) if grid else None
+        if check_only:
+            return {"members": len(specs), "batch": None, "grid": bool(grid_values)}
+
+        batch = batch or time.strftime("%Y%m%d-%H%M%S")
+        made = []
+        try:
+            for spec in specs:
+                made.append(self._insert_member(spec, batch))
+            if grid_values:
+                self._insert_grid(grid_values, replace_grid)
+            self.model.CommitChanges()
+        except Exception as e:
+            for member in made:
+                member.Delete()
+            self.model.CommitChanges()
+            raise TeklaAPIError(f"Failed to create members, nothing was kept: {str(e)}")
+        return {"members": len(made), "batch": batch, "grid": bool(grid_values)}
+
+    def remove_members(self, batch: str) -> int:
+        """Delete the parts that create_members tagged with this batch."""
+        try:
+            parts = [part for part in self._all_parts()
+                     if self.get_user_defined_attributes(part).get(MEMBER_BATCH) == batch]
+            for part in parts:
+                part.Delete()
+            if parts:
+                self.model.CommitChanges()
+            return len(parts)
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to remove members: {str(e)}")
+
+    def _catalog_names(self) -> Tuple[Dict[str, str], set, Dict[str, str]]:
+        """Library profiles and materials by upper-case name, and parametric prefixes."""
+        catalog = self.TSC.CatalogHandler()
+        profiles = {item.ProfileName.upper(): item.ProfileName
+                    for item in self._read_all(catalog.GetLibraryProfileItems())}
+        prefixes = {item.ProfilePrefix.upper()
+                    for item in self._read_all(catalog.GetParametricProfileItems())}
+        materials = {item.MaterialName.upper(): item.MaterialName
+                     for item in self._read_all(catalog.GetMaterialItems())}
+        return profiles, prefixes, materials
+
+    def _member_specs(self, members: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Check every member and use the catalog's spelling of its names."""
+        profiles, prefixes, materials = self._catalog_names()
+        specs, errors = [], []
+        for number, member in enumerate(members, 1):
+            label = f"member {number} ({member.get('name') or member.get('profile')})"
+            profile = str(member.get("profile", "")).strip()
+            material = str(member.get("material", "")).strip()
+            found = profiles.get(profile.upper())
+            if not found:
+                prefix = re.match(r"([A-Za-z_]+)[0-9]", profile)
+                if (prefix and prefix.group(1).upper() in prefixes) or re.match(
+                        r"[0-9.]+\*[0-9.]+$", profile):
+                    found = profile
+                else:
+                    errors.append(f"{label}: unknown profile {profile!r}")
+            if material.upper() not in materials:
+                errors.append(f"{label}: unknown material {material!r}")
+
+            ends = [member.get("start"), member.get("end")]
+            if not all(isinstance(point, (list, tuple)) and len(point) == 3
+                       and all(isinstance(value, (int, float)) for value in point)
+                       for point in ends):
+                errors.append(f"{label}: start and end need three numbers each")
+            elif list(ends[0]) == list(ends[1]):
+                errors.append(f"{label}: start and end are the same point")
+
+            depth = str(member.get("depth", "middle")).upper()
+            plane = str(member.get("plane", "middle")).upper()
+            if depth not in ("MIDDLE", "FRONT", "BEHIND"):
+                errors.append(f"{label}: depth must be middle, front or behind")
+            if plane not in ("MIDDLE", "LEFT", "RIGHT"):
+                errors.append(f"{label}: plane must be middle, left or right")
+
+            specs.append({**member, "profile": found,
+                          "material": materials.get(material.upper()),
+                          "depth": depth, "plane": plane})
+        if errors:
+            raise ValueError("Nothing was created. " + "; ".join(errors[:10])
+                             + (f"; and {len(errors) - 10} more" if len(errors) > 10 else ""))
+        return specs
+
+    def _insert_member(self, spec: Dict[str, Any], batch: str):
+        """Insert one checked member; vertical ones become columns."""
+        start, end = spec["start"], spec["end"]
+        if list(start[:2]) == list(end[:2]):
+            beam = self.TSM.Beam(self.TSM.Beam.BeamTypeEnum.COLUMN)
+        else:
+            beam = self.TSM.Beam()
+        beam.StartPoint = self.TSG.Point(*map(float, start))
+        beam.EndPoint = self.TSG.Point(*map(float, end))
+        beam.Profile.ProfileString = spec["profile"]
+        beam.Material.MaterialString = spec["material"]
+        beam.Name = str(spec.get("name") or "STEEL")
+        if spec.get("class") is not None:
+            beam.Class = str(spec["class"])
+        position = beam.Position
+        position.Depth = getattr(self.TSM.Position.DepthEnum, spec["depth"])
+        position.Plane = getattr(self.TSM.Position.PlaneEnum, spec["plane"])
+        position.RotationOffset = float(spec.get("rotation", 0))
+        if not beam.Insert():
+            raise TeklaAPIError(f"Tekla did not insert {spec.get('name') or spec['profile']}")
+        beam.SetUserProperty(MEMBER_BATCH, batch)
+        return beam
+
+    def _grid_values(self, grid: Dict[str, Any]) -> Dict[str, str]:
+        """
+        Tekla's grid strings: spacings along X and Y, levels along Z.
+
+        Raises:
+            ValueError: If positions or labels are missing or do not match
+        """
+        values = {}
+        for axis in "xyz":
+            positions = grid.get(axis) or []
+            if not positions or list(positions) != sorted(set(positions)):
+                raise ValueError(f"Grid {axis!r} needs positions in rising order.")
+            shown = positions
+            if axis != "z":
+                shown = [positions[0]] + [b - a for a, b in zip(positions, positions[1:])]
+            values[f"Coordinate{axis.upper()}"] = " ".join(f"{value:g}" for value in shown)
+
+            labels = grid.get(f"{axis}_labels")
+            if labels:
+                if len(labels) != len(positions) or any(" " in str(x) for x in labels):
+                    raise ValueError(f"Grid {axis}_labels needs one label without "
+                                     "spaces for each position.")
+                values[f"Label{axis.upper()}"] = " ".join(map(str, labels))
+        return values
+
+    def _insert_grid(self, values: Dict[str, str], replace: bool) -> None:
+        if replace:
+            kind = self.TSM.ModelObject.ModelObjectEnum.GRID
+            selector = self.model.GetModelObjectSelector()
+            for old in self._read_all(selector.GetAllObjectsWithType(kind)):
+                old.Delete()
+        grid = self.TSM.Grid()
+        for name, value in values.items():
+            setattr(grid, name, value)
+        if not grid.Insert():
+            raise TeklaAPIError("Tekla did not insert the grid")
 
     def set_user_defined_attribute(self, obj, attribute_name: str, 
                                    value: Any,
