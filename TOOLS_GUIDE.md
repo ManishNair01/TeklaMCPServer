@@ -66,6 +66,25 @@ Quick reference for the easy-to-use Tekla automation tools.
 
 A filter can match more than its name suggests: Tekla's `beam_filter`, for one, also matched assemblies and grids in testing.
 
+## ✂️ Assemblies, labels and cuts
+
+| Tool | What it does |
+|------|--------------|
+| `select_elements_assemblies_or_main_parts` | `assemblies` selects every part of the assemblies the selection belongs to, subassemblies included. `main_parts` selects only each assembly's main part. |
+| `draw_elements_labels` | Writes labels on the selected parts in the active view. `label_properties` takes `position` (part mark), `guid`, `name`, `profile`, `material`, `finish`, `class`, `weight` or a UDA name. Redraw the view to remove them. |
+| `cut_elements_with_zero_class_parts` | **Changes the model.** Cuts the selected parts with class 0 parts. |
+| `convert_cut_parts_to_real_parts` | **Changes the model.** Makes a real part from each part cut on the selected parts. |
+
+**Cutting:**
+- Class 0 parts in the selection do the cutting. If none is selected, every class 0 part in the model that overlaps a selected part does.
+- A cut that is already there is not repeated, and one that would remove nothing is taken back.
+- `delete_cutting_parts` (default `false`) deletes the class 0 parts that cut something. The cuts stay.
+
+**Converting:**
+- The new part has the shape and place of the cutting part, which can reach beyond the part that was cut.
+- Cuts are kept unless `remove_cuts` is `true`. Cut planes and fittings are not parts and are left alone.
+- Where a part of the same profile and extent already is, no second one is made.
+
 ## 🔩 Connections
 
 `create_connection` joins one main part to one or more secondary parts with a Tekla system connection. Ask, for example, "connect the selected beam to this column with a fin plate".

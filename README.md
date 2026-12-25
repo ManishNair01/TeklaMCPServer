@@ -9,7 +9,7 @@
 > - `select_elements_by_guid` no longer fails on every call.
 > - Selections are now passed to Tekla as the .NET `ArrayList` it expects, instead of a Python list.
 > - The server can be started from any folder, and `mcp` is held below 2.0, which the server does not support.
-> - Tools that are not built yet now say so. They used to report success.
+> - Tools that did nothing used to report success. All of the listed tools are now built.
 > - Added Tekla Structures 2026 support, and fixed the model name and part weight.
 > - `zoom_to_selection` now works.
 > - Added `create_connection` and `generate_reports`.
@@ -36,18 +36,16 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `select_elements_by_filter` | Select parts by type, name, profile, material, finish, phase |
 | `select_elements_by_filter_name` | Select what a saved Tekla selection filter matches |
 | `select_elements_by_guid` | Select elements by their GUID |
-| `select_elements_assemblies_or_main_parts` | Get assemblies or main parts of selected elements *(not implemented yet)* |
-| `draw_elements_labels` | Draw temporary labels showing element properties *(not implemented yet)* |
+| `select_elements_assemblies_or_main_parts` | Select the whole assemblies, or main parts, of the selected parts |
+| `draw_elements_labels` | Draw temporary labels showing element properties |
 | `zoom_to_selection` | Zoom view to fit selected elements |
 | `show_only_selected` | Show only selected elements in the active view |
-| `cut_elements_with_zero_class_parts` | Perform boolean cuts using class 0 elements *(not implemented yet)* |
-| `convert_cut_parts_to_real_parts` | Convert cut geometry to real model parts *(not implemented yet)* |
+| `cut_elements_with_zero_class_parts` | Cut the selected parts with overlapping class 0 parts |
+| `convert_cut_parts_to_real_parts` | Make real parts from the part cuts on the selected parts |
 | `set_elements_udas` | Set custom attributes on selected elements |
 | `get_all_elements_udas` | Retrieve all custom attributes from elements |
 | `get_elements_properties` | Get detailed element properties including weight and custom fields |
 | `generate_reports` | Run the report templates in the model folder |
-
-See [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
 
 See [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
 

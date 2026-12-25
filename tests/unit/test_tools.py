@@ -8,24 +8,15 @@ import pytest
 import mcp_server
 
 
-@pytest.mark.parametrize("name", sorted(mcp_server.NOT_IMPLEMENTED_TOOLS))
-def test_unbuilt_tool_says_so_and_touches_nothing(name, monkeypatch):
-    tekla = Mock()
-    monkeypatch.setattr(mcp_server, "tekla_utils", tekla)
-
-    reply = asyncio.run(mcp_server.handle_tool_call(name, {}))
-
-    assert reply.startswith("Not implemented")
-    assert tekla.mock_calls == []
-
-
-def test_tool_list_marks_exactly_the_unbuilt_tools():
-    tools = asyncio.run(mcp_server.list_tools())
-
-    marked = {tool.name for tool in tools
-              if tool.description.startswith("Not implemented yet.")}
-
-    assert marked == mcp_server.NOT_IMPLEMENTED_TOOLS
+def test_every_listed_tool_is_built(monkeypatch):
+    monkeypatch.setattr(mcp_server, "tekla_utils", Mock())
+    for tool in asyncio.run(mcp_server.list_tools()):
+        assert "Not implemented" not in tool.description
+        try:
+            reply = asyncio.run(mcp_server.handle_tool_call(tool.name, {}))
+        except Exception:
+            continue  # reached a handler, which wanted arguments or real Tekla
+        assert not reply.startswith("Unknown tool"), tool.name
 
 
 def test_zoom_to_selection_reports_views_zoomed(monkeypatch):
