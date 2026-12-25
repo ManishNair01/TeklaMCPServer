@@ -35,7 +35,6 @@ Quick reference for the easy-to-use Tekla automation tools.
 **What it does:**
 - Lets you select elements by type, profile, or material
 - Interactive prompts guide you
-- Optionally zooms to selection
 
 **Example use cases:**
 - "Select all HEA100 beams"

@@ -43,12 +43,6 @@ try:
     
     if count > 0:
         print(f"✅ Selected {count} element(s)!")
-        
-        # Ask if user wants to zoom
-        zoom = input("\nZoom to selected elements? (y/n): ").strip().lower()
-        if zoom == 'y':
-            tekla.zoom_to_selection()
-            print("✅ Zoomed to selection!")
     else:
         print("⚠️  No elements found matching the criteria.")
         print("\n💡 TIP: Try broader search criteria")

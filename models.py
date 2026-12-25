@@ -1,9 +1,13 @@
 """Data models for Tekla MCP Server."""
 
 from typing import Optional, Dict, Any, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 import json
 import os
+
+
+# Found from this file, so the server can be started from any folder.
+CONFIG_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config")
 
 
 class Settings(BaseModel):
@@ -12,7 +16,7 @@ class Settings(BaseModel):
     content_attributes_file_path: str
 
     @classmethod
-    def load(cls, config_path: str = "config/settings.json") -> "Settings":
+    def load(cls, config_path: str = os.path.join(CONFIG_DIR, "settings.json")) -> "Settings":
         """Load settings from JSON file."""
         with open(config_path, "r") as f:
             data = json.load(f)
@@ -31,7 +35,7 @@ class LiftingAnchorTypes(BaseModel):
     lifting_anchors: List[LiftingAnchor]
 
     @classmethod
-    def load(cls, config_path: str = "config/lifting_anchor_types.json") -> "LiftingAnchorTypes":
+    def load(cls, config_path: str = os.path.join(CONFIG_DIR, "lifting_anchor_types.json")) -> "LiftingAnchorTypes":
         """Load lifting anchor types from JSON file."""
         with open(config_path, "r") as f:
             data = json.load(f)
@@ -49,7 +53,7 @@ class ElementTypes(BaseModel):
     element_types: Dict[str, ElementType]
 
     @classmethod
-    def load(cls, config_path: str = "config/element_types.json") -> "ElementTypes":
+    def load(cls, config_path: str = os.path.join(CONFIG_DIR, "element_types.json")) -> "ElementTypes":
         """Load element types from JSON file."""
         with open(config_path, "r") as f:
             data = json.load(f)
@@ -79,7 +83,7 @@ class BaseComponents(BaseModel):
     base_components: List[BaseComponent]
 
     @classmethod
-    def load(cls, config_path: str = "config/base_components.json") -> "BaseComponents":
+    def load(cls, config_path: str = os.path.join(CONFIG_DIR, "base_components.json")) -> "BaseComponents":
         """Load base components from JSON file."""
         with open(config_path, "r") as f:
             data = json.load(f)
@@ -95,6 +99,9 @@ class BaseComponents(BaseModel):
 
 class ElementFilter(BaseModel):
     """Filter criteria for selecting Tekla elements."""
+    # A misspelled criterion must fail, not be dropped and widen the selection.
+    model_config = ConfigDict(extra="forbid")
+
     element_type: Optional[str] = None
     name: Optional[str] = None
     profile: Optional[str] = None

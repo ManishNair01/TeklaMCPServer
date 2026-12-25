@@ -2,10 +2,23 @@
 
 import sys
 import os
+from operator import attrgetter
 from typing import List, Optional, Dict, Any, Tuple
 import clr
+import System
+from System.Collections import ArrayList
 
-from models import Settings, ElementFilter, ElementProperties
+from models import Settings, ElementFilter, ElementProperties, ElementTypes
+
+
+# Where each filter criterion is read from on a Tekla part (phase is a method call).
+PART_FIELDS = {
+    "tekla_class": attrgetter("Class"),
+    "name": attrgetter("Name"),
+    "profile": attrgetter("Profile.ProfileString"),
+    "material": attrgetter("Material.MaterialString"),
+    "finish": attrgetter("Finish"),
+}
 
 
 class TeklaConnectionError(Exception):
@@ -45,7 +58,12 @@ class TeklaUtils:
         # Add Tekla bin path to system PATH
         if tekla_bin not in sys.path:
             sys.path.append(tekla_bin)
-        
+
+        # Tekla 2026 keeps Tekla.Structures.dll here instead of in bin
+        net48_runtime = os.path.join(tekla_bin, "Net48Runtime")
+        if os.path.isdir(net48_runtime) and net48_runtime not in sys.path:
+            sys.path.append(net48_runtime)
+
         # Add references to Tekla assemblies
         try:
             clr.AddReference("Tekla.Structures.Model")
@@ -82,7 +100,8 @@ class TeklaUtils:
     def get_model_info(self) -> Dict[str, str]:
         """Get information about the current Tekla model."""
         try:
-            info = self.TSM.ModelInfo()
+            # A new ModelInfo() is blank; the open model's details come from GetInfo()
+            info = self.model.GetInfo()
             return {
                 "name": info.ModelName,
                 "path": info.ModelPath,
@@ -100,6 +119,58 @@ class TeklaUtils:
         except Exception as e:
             raise TeklaAPIError(f"Failed to get selected objects: {str(e)}")
 
+    def zoom_to_selection(self, margin: float = 500.0) -> int:
+        """
+        Zoom model views to fit the selected parts.
+
+        The selected views are zoomed, or every visible view if none is
+        selected. Only the camera changes, never the model.
+
+        Args:
+            margin: Space to leave around the parts, in mm
+
+        Returns:
+            Number of views zoomed
+
+        Raises:
+            ValueError: If no part is selected
+            TeklaAPIError: If no view is open or Tekla does not zoom any
+        """
+        parts = [obj for obj in self.get_selected_objects()
+                 if isinstance(obj, self.TSM.Part)]
+        if not parts:
+            raise ValueError("No parts are selected. Select parts first.")
+
+        try:
+            solids = [part.GetSolid() for part in parts]
+            low = [min(getattr(s.MinimumPoint, axis) for s in solids) - margin
+                   for axis in "XYZ"]
+            high = [max(getattr(s.MaximumPoint, axis) for s in solids) + margin
+                    for axis in "XYZ"]
+            box = self.TSG.AABB(self.TSG.Point(*low), self.TSG.Point(*high))
+
+            handler = self.TSM.UI.ViewHandler
+            views = (self._list_views(handler.GetSelectedViews())
+                     or self._list_views(handler.GetVisibleViews()))
+            zoomed = sum(bool(handler.ZoomToBoundingBox(view, box))
+                         for view in views)
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to zoom to selection: {str(e)}")
+
+        if not views:
+            raise TeklaAPIError("No model view is open.")
+        if not zoomed:
+            raise TeklaAPIError("Tekla did not zoom any view.")
+        return zoomed
+
+    @staticmethod
+    def _list_views(enumerator) -> List:
+        """Read a Tekla view enumerator into a list."""
+        views = []
+        while enumerator.MoveNext():
+            views.append(enumerator.Current)
+        return views
+
     def select_objects(self, objects: List) -> bool:
         """
         Select objects in Tekla model.
@@ -109,13 +180,21 @@ class TeklaUtils:
             
         Returns:
             True if selection was successful
+
+        Raises:
+            TeklaAPIError: If Tekla does not accept the selection
         """
         try:
-            selector = self.TSM.UI.ModelObjectSelector()
-            selector.Select(objects)
-            return True
+            # Tekla takes a .NET ArrayList; a Python list is rejected.
+            items = ArrayList()
+            for obj in objects:
+                items.Add(obj)
+            accepted = self.TSM.UI.ModelObjectSelector().Select(items)
         except Exception as e:
             raise TeklaAPIError(f"Failed to select objects: {str(e)}")
+        if not accepted:
+            raise TeklaAPIError("Tekla did not accept the selection.")
+        return True
 
     def select_by_guid(self, guids: List[str]) -> int:
         """
@@ -125,54 +204,92 @@ class TeklaUtils:
             guids: List of GUID strings
             
         Returns:
-            Number of objects selected
+            Number of objects found and selected
+
+        Raises:
+            ValueError: If a string is not a GUID (nothing is selected)
         """
+        identifiers = []
+        for guid_str in guids:
+            try:
+                identifiers.append(self.TS.Identifier(System.Guid(guid_str)))
+            except System.FormatException:
+                raise ValueError(f"Not a valid GUID: {guid_str!r}")
+
         try:
             objects = []
-            for guid_str in guids:
-                guid = System.Guid(guid_str)
-                obj = self.model.SelectModelObject(guid)
-                if obj:
+            for identifier in identifiers:
+                obj = self.model.SelectModelObject(identifier)
+                if obj is not None:
                     objects.append(obj)
-            
+
             if objects:
                 self.select_objects(objects)
-            
+
             return len(objects)
         except Exception as e:
             raise TeklaAPIError(f"Failed to select by GUID: {str(e)}")
 
-    def select_by_filter(self, filter_criteria: ElementFilter) -> int:
+    def select_by_filter(self, filter_criteria: ElementFilter,
+                         element_types: Optional[ElementTypes] = None) -> int:
         """
-        Select elements based on filter criteria.
-        
+        Select the parts that meet every filter criterion.
+
+        Text is compared ignoring case. If no part matches, the current
+        selection is left as it is.
+
         Args:
             filter_criteria: ElementFilter object with selection criteria
-            
+            element_types: Maps element type names to Tekla classes;
+                           read from config/element_types.json if not given
+
         Returns:
-            Number of objects selected
+            Number of parts selected
+
+        Raises:
+            ValueError: If no criterion is given or the element type is unknown
         """
+        wanted = filter_criteria.model_dump(exclude_none=True)
+        if not wanted:
+            raise ValueError("Give at least one filter criterion; an empty filter "
+                             "would select the whole model.")
+
+        type_name = wanted.pop("element_type", None)
+        if type_name is not None:
+            element_types = element_types or ElementTypes.load()
+            classes = {name.casefold(): element_type.tekla_class
+                       for name, element_type in element_types.element_types.items()}
+            if type_name.strip().casefold() not in classes:
+                raise ValueError(f"Unknown element type {type_name!r}. "
+                                 f"Known types: {', '.join(classes)}.")
+            wanted["tekla_class"] = classes[type_name.strip().casefold()]
+
         try:
-            # This is a simplified implementation
-            # In production, you would use Tekla's filtering API
             all_objects = self.model.GetModelObjectSelector().GetAllObjects()
-            filtered = []
-            
-            for obj in all_objects:
-                if self._matches_filter(obj, filter_criteria):
-                    filtered.append(obj)
-            
-            if filtered:
-                self.select_objects(filtered)
-            
-            return len(filtered)
+            matches = [obj for obj in all_objects if self._matches_filter(obj, wanted)]
+
+            if matches:
+                self.select_objects(matches)
+
+            return len(matches)
         except Exception as e:
             raise TeklaAPIError(f"Failed to select by filter: {str(e)}")
 
-    def _matches_filter(self, obj, filter_criteria: ElementFilter) -> bool:
-        """Check if object matches filter criteria."""
-        # Simplified matching logic
-        # In production, implement proper property checking
+    def _matches_filter(self, obj, wanted: Dict[str, Any]) -> bool:
+        """Check whether obj is a part that meets every criterion."""
+        if not isinstance(obj, self.TSM.Part):
+            return False
+
+        for field, value in wanted.items():
+            if field == "phase":
+                found, phase = obj.GetPhase(None)  # .NET out parameter
+                actual = phase.PhaseNumber if found else None
+            else:
+                actual = PART_FIELDS[field](obj)
+
+            if str(actual).strip().casefold() != str(value).strip().casefold():
+                return False
+
         return True
 
     def get_element_properties(self, obj) -> ElementProperties:
@@ -213,13 +330,10 @@ class TeklaUtils:
                 "position": position,
             }
             
-            # Get weight if available
-            try:
-                weight = obj.GetWeight()
-                properties["weight"] = weight
-            except:
-                properties["weight"] = None
-            
+            # Weight (kg) is a report property; Tekla parts have no GetWeight()
+            found, weight = obj.GetReportProperty("WEIGHT", 0.0)  # .NET ref parameter
+            properties["weight"] = round(weight, 2) if found else None
+
             return ElementProperties(**properties)
         except Exception as e:
             raise TeklaAPIError(f"Failed to get element properties: {str(e)}")
@@ -291,47 +405,6 @@ class TeklaUtils:
             return removed
         except Exception as e:
             raise TeklaAPIError(f"Failed to remove component: {str(e)}")
-
-    def zoom_to_selection(self) -> bool:
-        """Zoom active view to fit selected elements."""
-        try:
-            # Use view handler to refresh and fit
-            view_handler = self.TSM.UI.ViewHandler()
-            
-            # Get active view
-            active_view = view_handler.GetActiveView()
-            if active_view:
-                # Refresh the view
-                active_view.Select()
-                return True
-            
-            return False
-        except Exception as e:
-            # If API methods don't work, return success but log warning
-            import sys
-            print(f"⚠️ Zoom API not available: {str(e)}", file=sys.stderr)
-            print("💡 Use Tekla's View > Fit Work Area (F2) manually", file=sys.stderr)
-            return True  # Return True to not break workflows
-
-    def show_only_selected(self) -> bool:
-        """Show only selected elements in active view."""
-        try:
-            # Change representation mode
-            view_handler = self.TSM.UI.ViewHandler()
-            
-            # Try to set representation
-            try:
-                view_handler.SetRepresentation("selected")
-            except:
-                # If SetRepresentation doesn't work, just succeed silently
-                pass
-            
-            return True
-        except Exception as e:
-            import sys
-            print(f"⚠️ Show only selected not available: {str(e)}", file=sys.stderr)
-            print("💡 Use Tekla's View > Representation > Selected Parts manually", file=sys.stderr)
-            return True  # Return True to not break workflows
 
     def set_user_defined_attribute(self, obj, attribute_name: str, 
                                    value: Any, keep_existing: bool = False) -> bool:

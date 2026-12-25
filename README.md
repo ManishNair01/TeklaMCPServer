@@ -2,7 +2,16 @@
 
 > **Original creator:** this project was created by [YuriyKirillov](https://github.com/YuriyKirillov). The original repository is [YuriyKirillov/TeklaMCPServer](https://github.com/YuriyKirillov/TeklaMCPServer).
 >
-> This is a copy of that work, shared under the same [GPLv3 license](LICENSE). Changes in this copy: added this credit notice (25 December 2026).
+> This is a copy of that work, shared under the same [GPLv3 license](LICENSE). Changes in this copy (25 December 2026):
+>
+> - Added this credit notice.
+> - `select_elements_by_filter` now applies its criteria to parts. Before, every object in the model matched. Empty filters and unknown criteria are refused.
+> - `select_elements_by_guid` no longer fails on every call.
+> - Selections are now passed to Tekla as the .NET `ArrayList` it expects, instead of a Python list.
+> - The server can be started from any folder, and `mcp` is held below 2.0, which the server does not support.
+> - Tools that are not built yet now say so. They used to report success.
+>
+> These changes are tested with stand-ins for Tekla, not against a running copy of Tekla Structures.
 
 This server facilitates interaction with Tekla Structures, helping users speed up modeling processes. It acts as a bridge between users and Tekla, enabling automated workflows and improving efficiency.
 
@@ -20,17 +29,17 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 |------|-------------|
 | `put_components` | Insert Tekla components into selected elements with custom properties |
 | `remove_components` | Remove Tekla components from selected elements |
-| `select_elements_by_filter` | Select elements by type, name, profile, material, finish, phase |
-| `select_elements_by_filter_name` | Select elements using predefined filter names |
+| `select_elements_by_filter` | Select parts by type, name, profile, material, finish, phase |
+| `select_elements_by_filter_name` | Select elements using predefined filter names *(not implemented yet)* |
 | `select_elements_by_guid` | Select elements by their GUID |
-| `select_elements_assemblies_or_main_parts` | Get assemblies or main parts of selected elements |
-| `draw_elements_labels` | Draw temporary labels showing element properties |
+| `select_elements_assemblies_or_main_parts` | Get assemblies or main parts of selected elements *(not implemented yet)* |
+| `draw_elements_labels` | Draw temporary labels showing element properties *(not implemented yet)* |
 | `zoom_to_selection` | Zoom view to fit selected elements |
-| `show_only_selected` | Show only selected elements in active view |
-| `cut_elements_with_zero_class_parts` | Perform boolean cuts using class 0 elements |
-| `convert_cut_parts_to_real_parts` | Convert cut geometry to real model parts |
+| `show_only_selected` | Show only selected elements in active view *(not implemented yet)* |
+| `cut_elements_with_zero_class_parts` | Perform boolean cuts using class 0 elements *(not implemented yet)* |
+| `convert_cut_parts_to_real_parts` | Convert cut geometry to real model parts *(not implemented yet)* |
 | `set_elements_udas` | Set custom attributes on selected elements |
-| `get_all_elements_udas` | Retrieve all custom attributes from elements |
+| `get_all_elements_udas` | Retrieve all custom attributes from elements *(not implemented yet)* |
 | `get_elements_properties` | Get detailed element properties including weight and custom fields |
 
 ## 📋 Requirements
@@ -133,8 +142,6 @@ The executable will be in `dist/mcp_server/`. Include the `_internals` directory
 ```
 "Select all beams with IPE300 profile and add lifting anchors"
 "Get properties of selected columns"
-"Show only elements in phase 1"
-"Zoom to selected elements"
 ```
 
 ### Direct Tool Usage

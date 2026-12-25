@@ -17,8 +17,18 @@ class TestConfigurationLoading:
         assert settings.tekla_path is not None
         assert settings.content_attributes_file_path is not None
         assert "Tekla" in settings.tekla_path
-        assert "2023" in settings.tekla_path
-    
+        # Both settings must point at the same Tekla install, whatever its version
+        assert settings.content_attributes_file_path.startswith(settings.tekla_path)
+
+    def test_default_paths_work_from_any_folder(self, tmp_path, monkeypatch):
+        """An MCP client may start the server from any folder."""
+        monkeypatch.chdir(tmp_path)
+
+        assert Settings.load().tekla_path
+        assert ElementTypes.load().element_types
+        assert LiftingAnchorTypes.load().lifting_anchors
+        assert BaseComponents.load().base_components
+
     def test_element_types_load(self):
         """Test loading element types."""
         element_types = ElementTypes.load("config/element_types.json")

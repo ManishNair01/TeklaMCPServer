@@ -95,16 +95,16 @@ The server will:
 1. **put_components** - Insert components to selected elements
 2. **remove_components** - Remove components from elements
 3. **select_elements_by_filter** - Select by type, profile, material, etc.
-4. **select_elements_by_filter_name** - Use predefined filters
+4. **select_elements_by_filter_name** - Use predefined filters *(not implemented yet)*
 5. **select_elements_by_guid** - Select by GUID
-6. **select_elements_assemblies_or_main_parts** - Get assemblies/main parts
-7. **draw_elements_labels** - Draw property labels on elements
-8. **zoom_to_selection** - Zoom view to selection
-9. **show_only_selected** - Show only selected elements
-10. **cut_elements_with_zero_class_parts** - Boolean operations
-11. **convert_cut_parts_to_real_parts** - Convert cut geometry
+6. **select_elements_assemblies_or_main_parts** - Get assemblies/main parts *(not implemented yet)*
+7. **draw_elements_labels** - Draw property labels on elements *(not implemented yet)*
+8. **zoom_to_selection** - Zoom view to selection *(not implemented yet)*
+9. **show_only_selected** - Show only selected elements *(not implemented yet)*
+10. **cut_elements_with_zero_class_parts** - Boolean operations *(not implemented yet)*
+11. **convert_cut_parts_to_real_parts** - Convert cut geometry *(not implemented yet)*
 12. **set_elements_udas** - Set custom attributes
-13. **get_all_elements_udas** - Get custom attributes
+13. **get_all_elements_udas** - Get custom attributes *(not implemented yet)*
 14. **get_elements_properties** - Get detailed element info
 
 ## ⚠️ Important Notes

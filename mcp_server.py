@@ -36,6 +36,18 @@ element_types: Optional[ElementTypes] = None
 base_components: Optional[BaseComponents] = None
 lifting_anchors: Optional[LiftingAnchorTypes] = None
 
+# Listed so clients can see what is planned, but nothing behind them touches
+# Tekla yet. They must never report success.
+NOT_IMPLEMENTED_TOOLS = {
+    "select_elements_by_filter_name",
+    "select_elements_assemblies_or_main_parts",
+    "draw_elements_labels",
+    "show_only_selected",
+    "cut_elements_with_zero_class_parts",
+    "convert_cut_parts_to_real_parts",
+    "get_all_elements_udas",
+}
+
 
 def initialize_server():
     """Initialize server with configuration and Tekla connection."""
@@ -77,7 +89,7 @@ def initialize_server():
 @app.list_tools()
 async def list_tools() -> List[Tool]:
     """List all available MCP tools."""
-    return [
+    tools = [
         Tool(
             name="put_components",
             description="Insert Tekla components into the selected elements. "
@@ -118,7 +130,8 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="select_elements_by_filter",
-            description="Select elements in Tekla model based on type/class, name, profile, material, finish and phase.",
+            description="Select parts in the Tekla model by type/class, name, profile, material, finish and phase. "
+                       "Give at least one; a part must match all that are given. Matching ignores case.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -211,7 +224,8 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="zoom_to_selection",
-            description="Zooms the currently active rendered view to fit the currently selected elements.",
+            description="Zoom the selected model views (or all visible views if none is selected) "
+                       "to fit the selected parts. Changes only the camera.",
             inputSchema={
                 "type": "object",
                 "properties": {}
@@ -293,6 +307,11 @@ async def list_tools() -> List[Tool]:
         ),
     ]
 
+    for tool in tools:
+        if tool.name in NOT_IMPLEMENTED_TOOLS:
+            tool.description = f"Not implemented yet. {tool.description}"
+    return tools
+
 
 @app.call_tool()
 async def call_tool(name: str, arguments: Any) -> List[TextContent]:
@@ -317,35 +336,25 @@ async def call_tool(name: str, arguments: Any) -> List[TextContent]:
 
 async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
     """Route tool calls to appropriate handlers."""
-    
+
+    if name in NOT_IMPLEMENTED_TOOLS:
+        return (f"Not implemented: {name} does not do anything yet. "
+                "Nothing was changed in the Tekla model.")
+
     if name == "put_components":
         return await put_components(arguments)
     elif name == "remove_components":
         return await remove_components(arguments)
     elif name == "select_elements_by_filter":
         return await select_elements_by_filter(arguments)
-    elif name == "select_elements_by_filter_name":
-        return await select_elements_by_filter_name(arguments)
     elif name == "select_elements_by_guid":
         return await select_elements_by_guid(arguments)
-    elif name == "select_elements_assemblies_or_main_parts":
-        return await select_assemblies_or_main_parts(arguments)
-    elif name == "draw_elements_labels":
-        return await draw_elements_labels(arguments)
-    elif name == "zoom_to_selection":
-        return await zoom_to_selection(arguments)
-    elif name == "show_only_selected":
-        return await show_only_selected(arguments)
-    elif name == "cut_elements_with_zero_class_parts":
-        return await cut_elements_with_zero_class_parts(arguments)
-    elif name == "convert_cut_parts_to_real_parts":
-        return await convert_cut_parts_to_real_parts(arguments)
     elif name == "set_elements_udas":
         return await set_elements_udas(arguments)
-    elif name == "get_all_elements_udas":
-        return await get_all_elements_udas(arguments)
     elif name == "get_elements_properties":
         return await get_elements_properties(arguments)
+    elif name == "zoom_to_selection":
+        return await zoom_to_selection(arguments)
     else:
         return f"Unknown tool: {name}"
 
@@ -388,63 +397,19 @@ async def remove_components(args: Dict[str, Any]) -> str:
 async def select_elements_by_filter(args: Dict[str, Any]) -> str:
     """Select elements using filter criteria."""
     filter_criteria = ElementFilter(**args)
-    count = tekla_utils.select_by_filter(filter_criteria)
-    return f"Selected {count} elements matching filter criteria."
-
-
-async def select_elements_by_filter_name(args: Dict[str, Any]) -> str:
-    """Select elements using predefined filter."""
-    filter_name = args["filter_name"]
-    # Implementation would use Tekla's filter system
-    return f"Applied filter: {filter_name}"
+    count = tekla_utils.select_by_filter(filter_criteria, element_types)
+    if not count:
+        return "No parts match those criteria. The current selection was not changed."
+    return f"Selected {count} parts matching filter criteria."
 
 
 async def select_elements_by_guid(args: Dict[str, Any]) -> str:
     """Select elements by GUID."""
     guids = args["guids"]
     count = tekla_utils.select_by_guid(guids)
-    return f"Selected {count} elements by GUID."
-
-
-async def select_assemblies_or_main_parts(args: Dict[str, Any]) -> str:
-    """Select assemblies or main parts of selected elements."""
-    selection_type = args["selection_type"]
-    # Implementation would traverse assembly hierarchy
-    return f"Selected {selection_type} for current selection."
-
-
-async def draw_elements_labels(args: Dict[str, Any]) -> str:
-    """Draw labels for selected elements."""
-    properties = args["label_properties"]
-    # Implementation would use Tekla drawing API
-    return f"Drew labels with properties: {', '.join(properties)}"
-
-
-async def zoom_to_selection(args: Dict[str, Any]) -> str:
-    """Zoom view to selected elements."""
-    if tekla_utils.zoom_to_selection():
-        return "Zoomed to selected elements."
-    return "Failed to zoom to selection."
-
-
-async def show_only_selected(args: Dict[str, Any]) -> str:
-    """Show only selected elements."""
-    if tekla_utils.show_only_selected():
-        return "Showing only selected elements."
-    return "Failed to show only selected."
-
-
-async def cut_elements_with_zero_class_parts(args: Dict[str, Any]) -> str:
-    """Cut elements using class 0 parts."""
-    delete_cutting = args.get("delete_cutting_parts", False)
-    # Implementation would perform boolean operations
-    return f"Performed boolean cuts. Delete cutting parts: {delete_cutting}"
-
-
-async def convert_cut_parts_to_real_parts(args: Dict[str, Any]) -> str:
-    """Convert cut parts to real parts."""
-    # Implementation would convert cut geometry
-    return "Converted cut parts to real parts."
+    if not count:
+        return "No elements found for those GUIDs. The current selection was not changed."
+    return f"Selected {count} of {len(guids)} elements by GUID."
 
 
 async def set_elements_udas(args: Dict[str, Any]) -> str:
@@ -463,20 +428,6 @@ async def set_elements_udas(args: Dict[str, Any]) -> str:
                 success_count += 1
     
     return f"Set {len(attributes)} attributes on {len(selected)} elements. {success_count} successful operations."
-
-
-async def get_all_elements_udas(args: Dict[str, Any]) -> str:
-    """Get all UDAs from selected elements."""
-    selected = tekla_utils.get_selected_objects()
-    if not selected:
-        return "No elements selected. Please select elements first."
-    
-    results = []
-    for obj in selected:
-        udas = tekla_utils.get_user_defined_attributes(obj)
-        results.append(udas)
-    
-    return f"Retrieved UDAs from {len(selected)} elements."
 
 
 async def get_elements_properties(args: Dict[str, Any]) -> str:
@@ -504,6 +455,12 @@ async def get_elements_properties(args: Dict[str, Any]) -> str:
         output += "\n"
     
     return output
+
+
+async def zoom_to_selection(args: Dict[str, Any]) -> str:
+    """Zoom model views to the selected parts."""
+    views = tekla_utils.zoom_to_selection()
+    return f"Zoomed {views} view(s) to the selected parts."
 
 
 async def main():
