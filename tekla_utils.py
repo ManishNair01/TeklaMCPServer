@@ -11,6 +11,20 @@ from System.Collections import ArrayList
 from models import Settings, ElementFilter, ElementProperties, ElementTypes
 
 
+# Shear connection numbers. Tekla leaves a connection unnamed unless it is given
+# one, and remove_components finds them by name.
+CONNECTION_NAMES = {
+    141: "Clip angle",
+    142: "Two sided end plate",
+    143: "Two sided clip angle",
+    144: "End plate",
+    146: "Shear plate simple",
+    147: "Welded to top flange",
+    149: "Welded to top flange S",
+    184: "Full depth",
+}
+
+
 # Where each filter criterion is read from on a Tekla part (phase is a method call).
 PART_FIELDS = {
     "tekla_class": attrgetter("Class"),
@@ -337,6 +351,134 @@ class TeklaUtils:
             return ElementProperties(**properties)
         except Exception as e:
             raise TeklaAPIError(f"Failed to get element properties: {str(e)}")
+
+    def create_connection(self, number: int, main_guid: str,
+                          secondary_guids: List[str],
+                          attributes_file: Optional[str] = None) -> Dict[str, Any]:
+        """
+        Connect secondary parts to a main part with a Tekla system connection.
+
+        Args:
+            number: Component number, such as 146 (shear plate simple)
+            main_guid: GUID of the part that is connected to
+            secondary_guids: GUIDs of the parts being connected
+            attributes_file: Name of a saved connection setting, such as "standard"
+
+        Returns:
+            The new connection's "guid", "name", "status" ("ok", "warning",
+            "error" or "unknown") and how many "parts", "bolt_groups" and
+            "welds" Tekla built for it
+
+        Raises:
+            ValueError: If the GUIDs or the setting cannot be used
+                (the model is not changed)
+            TeklaAPIError: If Tekla does not create the connection, or builds
+                no parts, bolts or welds for it (it is then removed)
+        """
+        number = int(number)
+        if not secondary_guids:
+            raise ValueError("Give at least one secondary part.")
+        guids = [main_guid] + list(secondary_guids)
+        if len({guid.lower() for guid in guids}) != len(guids):
+            raise ValueError("The main and secondary parts must all be different.")
+
+        main, *secondaries = [self._get_part(guid) for guid in guids]
+
+        # Tekla "loads" a setting that does not exist and uses its defaults
+        if attributes_file and not self._setting_exists(number, attributes_file):
+            raise ValueError(
+                f"There is no setting {attributes_file!r} for connection "
+                f"{number}. Nothing was changed."
+            )
+
+        try:
+            connection = self.TSM.Connection()
+            connection.Number = number
+            connection.Name = CONNECTION_NAMES.get(number, f"Connection {number}")
+            connection.SetPrimaryObject(main)
+            if len(secondaries) == 1:
+                connection.SetSecondaryObject(secondaries[0])
+            else:
+                items = ArrayList()
+                for part in secondaries:
+                    items.Add(part)
+                connection.SetSecondaryObjects(items)
+
+            if attributes_file and not connection.LoadAttributesFromFile(attributes_file):
+                raise ValueError(
+                    f"Tekla could not load the setting {attributes_file!r} for "
+                    f"connection {number}. Nothing was changed."
+                )
+
+            if not connection.Insert():
+                raise TeklaAPIError(
+                    f"Tekla did not create connection {number}. "
+                    "Check that the number exists and suits these parts."
+                )
+            self.model.CommitChanges()
+
+            # Read it back: Tekla sets the status while creating it
+            connection.Select()
+            status = str(connection.Status).replace("STATUS_", "").lower()
+            built = self._count_built(connection)
+
+            # Tekla accepts unknown numbers and unsuitable parts, leaving an
+            # empty connection (or just a trimmed beam end) behind
+            if not any(built.values()):
+                removed = connection.Delete()
+                self.model.CommitChanges()
+                raise TeklaAPIError(
+                    f"Connection {number} built no plates, bolts or welds "
+                    f"(status {status}), so it does not suit these parts or the "
+                    "number does not exist. " +
+                    ("It was removed." if removed else
+                     "Removing it FAILED: delete it in the model.")
+                )
+
+            return {
+                "guid": connection.Identifier.GUID.ToString(),
+                "name": connection.Name,
+                "status": status,
+                **built,
+            }
+        except (ValueError, TeklaAPIError):
+            raise
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to create connection {number}: {str(e)}")
+
+    def _count_built(self, connection) -> Dict[str, int]:
+        """How many parts, bolt groups and welds a connection made."""
+        kinds = {"parts": self.TSM.Part, "bolt_groups": self.TSM.BoltGroup,
+                 "welds": self.TSM.BaseWeld}
+        counts = dict.fromkeys(kinds, 0)
+        children = connection.GetChildren()
+        while children.MoveNext():
+            for key, kind in kinds.items():
+                if isinstance(children.Current, kind):
+                    counts[key] += 1
+        return counts
+
+    def _setting_exists(self, number: int, name: str) -> bool:
+        """Whether a saved setting (name.j<number>) is where Tekla looks."""
+        model = self.model.GetInfo().ModelPath
+        folders = [os.path.join(model, "attributes"), model]
+        for option in ("XS_PROJECT", "XS_FIRM", "XS_SYSTEM"):
+            found, value = self.TS.TeklaStructuresSettings.GetAdvancedOption(option, "")
+            if found:
+                folders += [folder for folder in value.split(";") if folder]
+        return any(os.path.isfile(os.path.join(folder, f"{name}.j{number}"))
+                   for folder in folders)
+
+    def _get_part(self, guid: str):
+        """The part with this GUID. Raises ValueError if there is none."""
+        try:
+            identifier = self.TS.Identifier(System.Guid(guid))
+        except System.FormatException:
+            raise ValueError(f"Not a valid GUID: {guid!r}")
+        obj = self.model.SelectModelObject(identifier)
+        if not isinstance(obj, self.TSM.Part):
+            raise ValueError(f"No part with GUID {guid} in the model.")
+        return obj
 
     def insert_component(self, primary_object, component_name: str, 
                         component_number: Optional[str] = None,

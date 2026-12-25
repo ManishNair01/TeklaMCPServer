@@ -31,6 +31,7 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 |------|-------------|
 | `put_components` | Insert Tekla components into selected elements with custom properties |
 | `remove_components` | Remove Tekla components from selected elements |
+| `create_connection` | Connect a main part and secondary parts with a Tekla connection |
 | `select_elements_by_filter` | Select parts by type, name, profile, material, finish, phase |
 | `select_elements_by_filter_name` | Select elements using predefined filter names *(not implemented yet)* |
 | `select_elements_by_guid` | Select elements by their GUID |
@@ -43,6 +44,8 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `set_elements_udas` | Set custom attributes on selected elements |
 | `get_all_elements_udas` | Retrieve all custom attributes from elements *(not implemented yet)* |
 | `get_elements_properties` | Get detailed element properties including weight and custom fields |
+
+See [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
 
 ## 📋 Requirements
 
