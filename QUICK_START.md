@@ -90,7 +90,7 @@ The server will:
 2. Connect to active Tekla model
 3. Wait for MCP client connections via stdio
 
-## 📋 Available Tools (14 total)
+## 📋 Available Tools (16 total)
 
 1. **put_components** - Insert components to selected elements
 2. **remove_components** - Remove components from elements
@@ -106,6 +106,8 @@ The server will:
 12. **set_elements_udas** - Set custom attributes
 13. **get_all_elements_udas** - Get custom attributes *(not implemented yet)*
 14. **get_elements_properties** - Get detailed element info
+15. **create_connection** - Connect parts with a Tekla connection
+16. **generate_reports** - Run report templates into the model's Reports folder
 
 ## ⚠️ Important Notes
 

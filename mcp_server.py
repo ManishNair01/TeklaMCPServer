@@ -25,6 +25,7 @@ from models import (
     ComponentAttributes
 )
 from tekla_utils import TeklaUtils, TeklaConnectionError, TeklaAPIError
+import reports
 
 
 # Initialize MCP server
@@ -337,6 +338,28 @@ async def list_tools() -> List[Tool]:
                 }
             }
         ),
+        Tool(
+            name="generate_reports",
+            description="Generate Tekla reports from the report templates (.rpt) in the model "
+                       "folder into the model's Reports folder. Runs every template unless some "
+                       "are named, and reports on the whole model unless selected_only is true. "
+                       "A report with the same name is replaced.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "templates": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Template names, with or without .rpt; leave out for all"
+                    },
+                    "selected_only": {
+                        "type": "boolean",
+                        "description": "Report on the objects selected in Tekla only",
+                        "default": False
+                    }
+                }
+            }
+        ),
     ]
 
     for tool in tools:
@@ -389,6 +412,8 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await get_elements_properties(arguments)
     elif name == "zoom_to_selection":
         return await zoom_to_selection(arguments)
+    elif name == "generate_reports":
+        return await generate_reports(arguments)
     else:
         return f"Unknown tool: {name}"
 
@@ -519,6 +544,39 @@ async def zoom_to_selection(args: Dict[str, Any]) -> str:
     """Zoom model views to the selected parts."""
     views = tekla_utils.zoom_to_selection()
     return f"Zoomed {views} view(s) to the selected parts."
+
+
+async def generate_reports(args: Dict[str, Any]) -> str:
+    """Run report templates and wait for Tekla to write the reports."""
+    selected_only = args.get("selected_only", False)
+    if selected_only and not tekla_utils.get_selected_objects():
+        return "Nothing is selected. Select objects first, or leave out selected_only."
+
+    model_dir = tekla_utils.get_model_info()["path"]
+    templates = reports.choose_templates(args.get("templates"), model_dir)
+    folder = os.path.join(model_dir, "Reports")
+    os.makedirs(folder, exist_ok=True)
+
+    written, failed = [], []
+    for template in templates:
+        path = os.path.join(folder, reports.report_file_name(template))
+        before = reports.modified_time(path)
+        if (tekla_utils.create_report(template, path, selected_only)
+                and reports.wait_for_report(path, before)):
+            written.append(path)
+        else:
+            failed.append(template)
+
+    reply = f"Generated {len(written)} of {len(templates)} reports:\n"
+    reply += "".join(f"  {path}\n" for path in written)
+    if failed:
+        reply += (f"Tekla did not write: {'; '.join(failed)}. See Tekla's session "
+                  "history log.\n")
+    if not tekla_utils.is_numbering_up_to_date():
+        reply += ("Warning: numbering is not up to date, so position numbers show as "
+                  "(?) and reports grouped by position are wrong. Run numbering in "
+                  "Tekla, then generate the reports again.\n")
+    return reply
 
 
 async def main():

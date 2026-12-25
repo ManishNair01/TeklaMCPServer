@@ -12,6 +12,7 @@
 > - Tools that are not built yet now say so. They used to report success.
 > - Added Tekla Structures 2026 support, and fixed the model name and part weight.
 > - `zoom_to_selection` now works.
+> - Added `create_connection` and `generate_reports`.
 >
 > Selection by filter and GUID, element properties and zoom were checked against Tekla Structures 2026 (Education). Setting attributes and adding or removing components have not been checked live.
 
@@ -44,6 +45,9 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `set_elements_udas` | Set custom attributes on selected elements |
 | `get_all_elements_udas` | Retrieve all custom attributes from elements *(not implemented yet)* |
 | `get_elements_properties` | Get detailed element properties including weight and custom fields |
+| `generate_reports` | Run the report templates in the model folder |
+
+See [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
 
 See [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
 
