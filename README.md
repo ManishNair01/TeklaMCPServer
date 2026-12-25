@@ -37,6 +37,7 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `copy_elements` | Copy selected parts, once or several times |
 | `mirror_elements` | Mirror selected parts, as copies or in place |
 | `delete_elements` | Delete selected parts, after listing them for confirmation |
+| `run_numbering` | Run Tekla numbering, so parts and assemblies get position marks |
 | `put_components` | Put a one-part detail, such as a base plate, on selected beams or columns |
 | `remove_components` | Remove components from selected elements by name or number |
 | `create_connection` | Connect a main part and secondary parts with a Tekla connection |

@@ -90,7 +90,7 @@ The server will:
 2. Connect to active Tekla model
 3. Wait for MCP client connections via stdio
 
-## 📋 Available Tools (27 total)
+## 📋 Available Tools (28 total)
 
 1. **put_components** - Put a detail such as a base plate on beams or columns
 2. **remove_components** - Remove components by name or number
@@ -119,6 +119,7 @@ The server will:
 25. **copy_elements** - Copy selected parts (changes the model)
 26. **mirror_elements** - Mirror selected parts (changes the model)
 27. **delete_elements** - Delete selected parts once confirmed (changes the model)
+28. **run_numbering** - Number the model (changes and saves the model)
 
 ## ⚠️ Important Notes
 

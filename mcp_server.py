@@ -320,6 +320,25 @@ async def list_tools() -> List[Tool]:
             }
         ),
         Tool(
+            name="run_numbering",
+            description="CHANGES THE MODEL. Run Tekla numbering, which gives parts and "
+                       "assemblies their position marks. Numbers everything that has changed, "
+                       "or only the whole series of the selected parts. Tekla saves the model "
+                       "when it numbers, including other unsaved changes, and may open a "
+                       "Numbering window: ask the user to press Save numbers there before "
+                       "anything else is changed.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "selected_only": {
+                        "type": "boolean",
+                        "description": "Number only the series of the selected parts",
+                        "default": False
+                    }
+                }
+            }
+        ),
+        Tool(
             name="create_connection",
             description="Connect parts with a Tekla system connection: one main part and one or "
                        "more secondary parts. Shear connection numbers: 146 shear plate simple "
@@ -648,6 +667,8 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await mirror_elements(arguments)
     elif name == "delete_elements":
         return await delete_elements(arguments)
+    elif name == "run_numbering":
+        return await run_numbering(arguments)
     elif name == "remove_components":
         return await remove_components(arguments)
     elif name == "select_elements_by_filter":
@@ -807,6 +828,23 @@ async def delete_elements(args: Dict[str, Any]) -> str:
                 + "Call again with confirm set to true to delete them.")
     result = tekla_utils.delete_parts()
     return f"Deleted {result['deleted']} part(s)." + _refused(result)
+
+
+async def run_numbering(args: Dict[str, Any]) -> str:
+    """Number the model, or the series of the selected parts."""
+    selected_only = args.get("selected_only", False)
+    result = tekla_utils.run_numbering(selected_only)
+    scope = "selected " if selected_only else ""
+    if not result["ran"]:
+        reply = f"Numbering of the {scope}parts is already up to date; nothing was run."
+    else:
+        reply = (f"Numbering finished for {result['parts']} {scope}part(s). If Tekla "
+                 "shows its Numbering window, press Save numbers there before changing "
+                 "anything else (it does so itself when the countdown ends). Its Cancel "
+                 "button undoes the numbering AND every model change made since.")
+    if result["unnumbered"]:
+        reply += f" {result['unnumbered']} part(s) still have no number."
+    return reply
 
 
 async def create_connection(args: Dict[str, Any]) -> str:
@@ -1095,8 +1133,8 @@ async def generate_reports(args: Dict[str, Any]) -> str:
                   "history log.\n")
     if not tekla_utils.is_numbering_up_to_date():
         reply += ("Warning: numbering is not up to date, so position numbers show as "
-                  "(?) and reports grouped by position are wrong. Run numbering in "
-                  "Tekla, then generate the reports again.\n")
+                  "(?) and reports grouped by position are wrong. Use run_numbering, "
+                  "then generate the reports again.\n")
     return reply
 
 

@@ -232,6 +232,22 @@ These work on the parts selected in Tekla. Select first, for example with `selec
 
 ---
 
+## 🔢 Numbering
+
+`run_numbering` gives parts and assemblies their position marks. Reports grouped by position and assembly drawings need it.
+
+| Argument | Meaning |
+|----------|---------|
+| `selected_only` | Number only the series of the selected parts, instead of everything that has changed. Every part in those series is numbered, selected or not |
+
+- Tekla saves the model when it numbers, including any other unsaved changes.
+- Tekla may then list the changed numbers in its **Numbering** window. Press **Save numbers** there; it does so itself when its countdown ends. Until the window is closed Tekla ignores further numbering, and the tool reports that it did not finish.
+- **Cancel** in that window undoes the numbering *and every model change made since*, including parts other tools created. Close the window before changing anything else.
+- It follows the model's numbering settings and does nothing if numbering is already up to date.
+- The Open API has no numbering call, so the tool writes a small macro (`MCP_NumberModified.cs` or `MCP_NumberSelected.cs`) into the `modeling` folder of Tekla's macro directory and runs it. They also appear in Tekla's macro list.
+
+---
+
 ## 🔩 Connections
 
 `create_connection` joins one main part to one or more secondary parts with a Tekla system connection. Ask, for example, "connect the selected beam to this column with a fin plate".

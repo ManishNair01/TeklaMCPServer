@@ -44,6 +44,30 @@ CONNECTION_NAMES = {
 }
 
 
+# The Open API has no call for numbering, so a macro runs Tekla's own command.
+NUMBERING_MACROS = {
+    False: ("MCP_NumberModified.cs", "Numbering.NumberModifiedObjects"),
+    True: ("MCP_NumberSelected.cs", "Numbering.NumberSeriesOfSelectedObjects"),
+}
+MACRO_SOURCE = """// Written by the Tekla MCP server, which runs it to number the model.
+#pragma warning disable 1633
+#pragma reference "Tekla.Macros.Wpf.Runtime"
+#pragma reference "Tekla.Macros.Runtime"
+#pragma warning restore 1633
+
+namespace UserMacros {
+    public sealed class Macro {
+        [Tekla.Macros.Runtime.MacroEntryPointAttribute()]
+        public static void Run(Tekla.Macros.Runtime.IMacroRuntime runtime) {
+            Tekla.Macros.Wpf.Runtime.IWpfMacroHost wpf =
+                runtime.Get<Tekla.Macros.Wpf.Runtime.IWpfMacroHost>();
+            wpf.InvokeCommand("CommandRepository", "COMMAND");
+        }
+    }
+}
+"""
+
+
 # Parts of this class are used to cut other parts
 CUTTING_CLASS = "0"
 
@@ -541,6 +565,95 @@ class TeklaUtils:
             return bool(self.TSO.Operation.IsNumberingUpToDateAll())
         except Exception as e:
             raise TeklaAPIError(f"Failed to check numbering: {str(e)}")
+
+    def run_numbering(self, selected_only: bool = False,
+                      timeout: float = 300) -> Dict[str, Any]:
+        """
+        Run Tekla's numbering. Tekla saves the model when it does this, and
+        may list the changed numbers in its Numbering window, which saves them
+        when the user presses Save numbers or its countdown ends. While that
+        window is open Tekla ignores further numbering, and its Cancel button
+        undoes every model change made since the numbering.
+
+        Args:
+            selected_only: Number only the series of the selected parts (every
+                           part in those series), not everything that has changed
+            timeout: Seconds to wait for Tekla to finish
+
+        Returns:
+            "ran" (False if there was nothing to number), how many "parts"
+            were looked at, and how many are still "unnumbered"
+
+        Raises:
+            ValueError: If selected_only and no part is selected
+            TeklaAPIError: If numbering is not allowed, the macro cannot be
+                           written or run, or Tekla does not finish
+        """
+        operation = self.TSO.Operation
+        selected = self._selected_parts() if selected_only else None
+
+        def up_to_date():
+            if selected_only:
+                return all(operation.IsNumberingUpToDate(part) for part in selected)
+            return self.is_numbering_up_to_date()
+
+        ran = False
+        if not up_to_date():
+            if not operation.IsNumberingAllowed():
+                raise TeklaAPIError("Tekla does not allow numbering in this "
+                                    "configuration.")
+            name = self._numbering_macro(selected_only)
+            try:
+                if not operation.RunMacro(name):
+                    raise TeklaAPIError(f"Tekla did not find the macro {name}.")
+                deadline = time.monotonic() + timeout
+                while operation.IsMacroRunning() and time.monotonic() < deadline:
+                    time.sleep(0.5)
+                # An ignored command looks like a finished one, so do not wait long
+                settle = min(deadline, time.monotonic() + 10)
+                while not up_to_date():
+                    if time.monotonic() >= settle:
+                        raise TeklaAPIError(
+                            "Numbering did not finish. Tekla may still be showing its "
+                            "Numbering window from an earlier run: press Save numbers "
+                            "or Cancel there, then try again. Otherwise the numbering "
+                            "settings may leave some objects out.")
+                    time.sleep(0.5)
+            except TeklaAPIError:
+                raise
+            except Exception as e:
+                raise TeklaAPIError(f"Failed to run numbering: {str(e)}")
+            ran = True
+
+        parts = selected if selected_only else self._all_parts()
+        unnumbered = sum("?" in str(self._report(part, "PART_POS", "") or "?")
+                         for part in parts)
+        return {"ran": ran, "parts": len(parts), "unnumbered": unnumbered}
+
+    def _numbering_macro(self, selected_only: bool) -> str:
+        """Put the numbering macro where Tekla looks for it; returns its name."""
+        name, command = NUMBERING_MACROS[selected_only]
+        source = MACRO_SOURCE.replace("COMMAND", command)
+        found, folders = self.TS.TeklaStructuresSettings.GetAdvancedOption(
+            "XS_MACRO_DIRECTORY", System.String(""))
+        # RunMacro looks for modeling macros in this subfolder
+        places = [os.path.join(os.path.normpath(folder), "modeling")
+                  for folder in (folders.split(";") if found else []) if folder]
+        place = next((folder for folder in places if os.path.isdir(folder)), None)
+        if place is None:
+            raise TeklaAPIError("Tekla's macro folder (XS_MACRO_DIRECTORY) was not found.")
+
+        path = os.path.join(place, name)
+        try:
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as handle:
+                    if handle.read() == source:
+                        return name
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(source)
+        except OSError as e:
+            raise TeklaAPIError(f"Could not write the numbering macro {path}: {e}")
+        return name
 
     def select_by_filter_name(self, filter_name: str) -> int:
         """
