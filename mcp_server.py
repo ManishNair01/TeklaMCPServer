@@ -25,6 +25,27 @@ from models import (
     ComponentAttributes
 )
 from tekla_utils import TeklaUtils, TeklaConnectionError, TeklaAPIError
+import exporters
+
+
+# Arguments shared by the export tools
+EXPORT_ARGUMENTS = {
+    "file_path": {
+        "type": "string",
+        "description": "File to write. A relative path is taken from the model folder's "
+                       "Exports folder; leave out for a timestamped name there."
+    },
+    "whole_model": {
+        "type": "boolean",
+        "description": "Export every part in the model instead of the selected parts",
+        "default": False
+    },
+    "overwrite": {
+        "type": "boolean",
+        "description": "Replace the file if it already exists",
+        "default": False
+    }
+}
 
 
 # Initialize MCP server
@@ -305,6 +326,29 @@ async def list_tools() -> List[Tool]:
                 }
             }
         ),
+        Tool(
+            name="export_to_csv",
+            description="Export a part list (GUID, name, profile, material, class, length, weight) "
+                       "to CSV, plus a second _totals.csv with totals per steel section and plate "
+                       "thickness. Exports the selected parts unless whole_model is true. "
+                       "Bolts and welds are not parts and are not listed.",
+            inputSchema={"type": "object", "properties": EXPORT_ARGUMENTS}
+        ),
+        Tool(
+            name="export_to_xlsx",
+            description="Export a part list to an Excel workbook with sheets for the parts, steel "
+                       "section totals, plate thickness totals and a material summary. "
+                       "Exports the selected parts unless whole_model is true.",
+            inputSchema={"type": "object", "properties": EXPORT_ARGUMENTS}
+        ),
+        Tool(
+            name="export_to_step",
+            description="Export part geometry to a STEP (AP214) file, one named solid per part, "
+                       "in global coordinates (mm), with cuts and holes. Built from the part "
+                       "solids, not by Tekla's own STEP exporter; bolts, welds and reinforcement "
+                       "are left out. Exports the selected parts unless whole_model is true.",
+            inputSchema={"type": "object", "properties": EXPORT_ARGUMENTS}
+        ),
     ]
 
     for tool in tools:
@@ -355,6 +399,12 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await get_elements_properties(arguments)
     elif name == "zoom_to_selection":
         return await zoom_to_selection(arguments)
+    elif name == "export_to_csv":
+        return await export_to_csv(arguments)
+    elif name == "export_to_xlsx":
+        return await export_to_xlsx(arguments)
+    elif name == "export_to_step":
+        return await export_to_step(arguments)
     else:
         return f"Unknown tool: {name}"
 
@@ -461,6 +511,65 @@ async def zoom_to_selection(args: Dict[str, Any]) -> str:
     """Zoom model views to the selected parts."""
     views = tekla_utils.zoom_to_selection()
     return f"Zoomed {views} view(s) to the selected parts."
+
+
+def _prepare_export(args: Dict[str, Any], extension: str):
+    """The parts to export and the path to write them to."""
+    parts = tekla_utils.get_export_parts(args.get("whole_model", False))
+    info = tekla_utils.get_model_info()
+    path = exporters.resolve_export_path(
+        args.get("file_path"),
+        default_dir=os.path.join(info["path"], "Exports"),
+        default_stem=os.path.splitext(info["name"])[0],
+        extension=extension,
+        overwrite=args.get("overwrite", False),
+    )
+    return parts, path
+
+
+def _part_list_summary(records, files: List[str]) -> str:
+    """What was exported, for the reply to a part list export."""
+    summary = f"Exported {len(records)} parts:\n"
+    for _, kind, count, _, weight in exporters.material_totals(records):
+        summary += f"  {kind}: {count} parts, {weight:,.2f} kg\n"
+    no_weight = sum(r.weight is None for r in records)
+    if no_weight:
+        summary += f"Warning: {no_weight} parts have no weight; totals leave them out.\n"
+    unknown = sorted({r.material for r in records if r.material_type == "Unknown"})
+    if unknown:
+        summary += ("Warning: not in the material catalog, so counted as neither steel "
+                    f"nor concrete: {', '.join(unknown)}\n")
+    return summary + "Written to:\n" + "\n".join(f"  {f}" for f in files)
+
+
+async def export_to_csv(args: Dict[str, Any]) -> str:
+    """Export the part list and totals to CSV."""
+    parts, path = _prepare_export(args, ".csv")
+    records = tekla_utils.get_part_records(parts)
+    files = exporters.write_csv(records, path, args.get("overwrite", False))
+    return _part_list_summary(records, files)
+
+
+async def export_to_xlsx(args: Dict[str, Any]) -> str:
+    """Export the part list and totals to an Excel workbook."""
+    parts, path = _prepare_export(args, ".xlsx")
+    records = tekla_utils.get_part_records(parts)
+    exporters.write_xlsx(records, path)
+    return _part_list_summary(records, [path])
+
+
+async def export_to_step(args: Dict[str, Any]) -> str:
+    """Export part solids to a STEP file."""
+    parts, path = _prepare_export(args, ".step")
+    result = exporters.write_step(tekla_utils.get_part_solids(parts), path)
+    reply = f"Exported {len(result['solids'])} of {len(parts)} parts as solids to:\n  {path}\n"
+    if result["surfaces"]:
+        reply += (f"{len(result['surfaces'])} parts did not close up and were written as "
+                  f"surfaces: {', '.join(result['surfaces'])}\n")
+    if result["skipped"]:
+        reply += (f"{len(result['skipped'])} parts had no geometry and were left out: "
+                  f"{', '.join(result['skipped'])}\n")
+    return reply
 
 
 async def main():

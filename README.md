@@ -12,6 +12,7 @@
 > - Tools that are not built yet now say so. They used to report success.
 > - Added Tekla Structures 2026 support, and fixed the model name and part weight.
 > - `zoom_to_selection` now works.
+> - Added `export_to_csv`, `export_to_xlsx` and `export_to_step`.
 >
 > Selection by filter and GUID, element properties and zoom were checked against Tekla Structures 2026 (Education). Setting attributes and adding or removing components have not been checked live.
 
@@ -43,6 +44,11 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `set_elements_udas` | Set custom attributes on selected elements |
 | `get_all_elements_udas` | Retrieve all custom attributes from elements *(not implemented yet)* |
 | `get_elements_properties` | Get detailed element properties including weight and custom fields |
+| `export_to_csv` | Part list and section/plate totals as CSV |
+| `export_to_xlsx` | Part list and totals as an Excel workbook |
+| `export_to_step` | Part solids as a STEP (AP214) file |
+
+See [TOOLS_GUIDE.md](TOOLS_GUIDE.md#-export-tools) for the export tools.
 
 ## 📋 Requirements
 

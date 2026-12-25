@@ -90,7 +90,7 @@ The server will:
 2. Connect to active Tekla model
 3. Wait for MCP client connections via stdio
 
-## 📋 Available Tools (14 total)
+## 📋 Available Tools (17 total)
 
 1. **put_components** - Insert components to selected elements
 2. **remove_components** - Remove components from elements
@@ -106,6 +106,9 @@ The server will:
 12. **set_elements_udas** - Set custom attributes
 13. **get_all_elements_udas** - Get custom attributes *(not implemented yet)*
 14. **get_elements_properties** - Get detailed element info
+15. **export_to_csv** - Part list and totals as CSV
+16. **export_to_xlsx** - Part list and totals as an Excel workbook
+17. **export_to_step** - Part solids as a STEP file
 
 ## ⚠️ Important Notes
 

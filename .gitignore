@@ -66,3 +66,6 @@ Thumbs.db
 # config/lifting_anchor_types.json
 # config/element_types.json
 # config/base_components.json
+
+# Files written by the export tools during testing
+exports/

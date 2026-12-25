@@ -56,6 +56,42 @@ Quick reference for the easy-to-use Tekla automation tools.
 
 ---
 
+## 📤 Export Tools
+
+These are MCP server tools: ask your MCP client, for example "export the whole model to Excel".
+
+| Tool | What you get |
+|------|--------------|
+| `export_to_csv` | `<name>.csv` (part list) and `<name>_totals.csv` |
+| `export_to_xlsx` | One workbook with sheets `Parts`, `Section totals`, `Plate totals`, `Summary` |
+| `export_to_step` | One STEP AP214 file with a named solid for each part |
+
+All three take the same optional arguments:
+
+| Argument | Default | Meaning |
+|----------|---------|---------|
+| `whole_model` | `false` | `false` exports the selected parts; `true` exports every part |
+| `file_path` | timestamped name | File to write. A relative path goes in the model folder's `Exports` folder |
+| `overwrite` | `false` | An existing file is only replaced when this is `true` |
+
+**Part list columns:** GUID, name, profile, material, material type, class, length (mm), weight (kg). Length and weight are Tekla's `LENGTH` and `WEIGHT` report properties.
+
+**Totals:**
+- Steel or concrete comes from the material catalog type, not the profile or class.
+- Steel sections are totalled by profile.
+- Steel plates (profile type `B`, which includes flat bars) are totalled by thickness.
+- Concrete parts appear in the part list and the material summary only.
+
+**STEP:**
+- Tekla 2026 has its own STEP/IGES export in the user interface, but the Open API has no method for it. This tool builds the file from the part solids instead, so it can differ from Tekla's own export.
+- Units are mm in the model's global coordinates. Cuts and bolt holes are included.
+- Faces are flat, so curved surfaces come out as facets.
+- Bolts, welds and reinforcement are left out. There are no colours or assembly structure.
+
+Exports only read the model; they never change it.
+
+---
+
 ## 📋 Typical Workflows
 
 ### Workflow 1: Quick Element Check

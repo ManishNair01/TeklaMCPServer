@@ -9,6 +9,17 @@ import System
 from System.Collections import ArrayList
 
 from models import Settings, ElementFilter, ElementProperties, ElementTypes
+from exporters import PartRecord, SolidRecord, orient_face
+
+
+# Material catalog types, as named in exports.
+MATERIAL_TYPES = {
+    "MATERIAL_STEEL": "Steel",
+    "MATERIAL_CONCRETE": "Concrete",
+    "MATERIAL_REBAR": "Rebar",
+    "MATERIAL_TIMBER": "Timber",
+    "MATERIAL_MISC": "Miscellaneous",
+}
 
 
 # Where each filter criterion is read from on a Tekla part (phase is a method call).
@@ -75,10 +86,12 @@ class TeklaUtils:
             import Tekla.Structures.Model as TSM
             import Tekla.Structures as TS
             import Tekla.Structures.Geometry3d as TSG
-            
+            import Tekla.Structures.Catalogs as TSC
+
             self.TSM = TSM
             self.TS = TS
             self.TSG = TSG
+            self.TSC = TSC
             
         except Exception as e:
             raise TeklaConnectionError(f"Failed to load Tekla assemblies: {str(e)}")
@@ -291,6 +304,118 @@ class TeklaUtils:
                 return False
 
         return True
+
+    def get_export_parts(self, whole_model: bool = False) -> List:
+        """
+        Get the parts to export: the selected ones, or every part in the model.
+
+        Raises:
+            ValueError: If there is no part to export
+        """
+        if whole_model:
+            try:
+                objects = self.model.GetModelObjectSelector().GetAllObjects()
+                parts = [obj for obj in objects if isinstance(obj, self.TSM.Part)]
+            except Exception as e:
+                raise TeklaAPIError(f"Failed to read the model: {str(e)}")
+            if not parts:
+                raise ValueError("The model has no parts.")
+        else:
+            parts = [obj for obj in self.get_selected_objects()
+                     if isinstance(obj, self.TSM.Part)]
+            if not parts:
+                raise ValueError("No parts are selected. Select parts first, or "
+                                 "set whole_model to true.")
+        return parts
+
+    def get_part_records(self, parts: List) -> List[PartRecord]:
+        """Read the part list data of each part. Does not change the model."""
+        material_types = {}
+        records = []
+        try:
+            for part in parts:
+                material = part.Material.MaterialString
+                if material not in material_types:
+                    material_types[material] = self._material_type(material)
+
+                # Profile type "B" is a plate; its smaller side is the thickness
+                thickness = None
+                if self._report(part, "PROFILE_TYPE", "") == "B":
+                    sides = [self._report(part, side, 0.0)
+                             for side in ("HEIGHT", "WIDTH")]
+                    thickness = min((s for s in sides if s), default=None)
+
+                records.append(PartRecord(
+                    guid=part.Identifier.GUID.ToString(),
+                    name=part.Name,
+                    profile=part.Profile.ProfileString,
+                    material=material,
+                    material_type=material_types[material],
+                    part_class=part.Class,
+                    length=self._report(part, "LENGTH", 0.0),
+                    weight=self._report(part, "WEIGHT", 0.0),
+                    plate_thickness=thickness,
+                ))
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to read part data: {str(e)}")
+        return records
+
+    @staticmethod
+    def _report(obj, name: str, default):
+        """A report property of a model object, or None if it has none."""
+        found, value = obj.GetReportProperty(name, default)  # .NET ref parameter
+        return value if found else None
+
+    def _material_type(self, material: str) -> str:
+        """Steel, Concrete, etc. as the material catalog has it."""
+        item = self.TSC.MaterialItem()
+        if not item.Select(material):
+            return "Unknown"
+        return MATERIAL_TYPES.get(item.Type.ToString(), "Unknown")
+
+    def get_part_solids(self, parts: List) -> List[SolidRecord]:
+        """
+        Read the faces of each part's solid, cuts and holes included, in global
+        coordinates. Does not change the model or its work plane.
+        """
+        try:
+            # Solids come in work plane coordinates
+            to_global = (self.model.GetWorkPlaneHandler()
+                         .GetCurrentTransformationPlane()
+                         .TransformationMatrixToGlobal)
+            solids = []
+            for part in parts:
+                faces = []
+                face_enumerator = part.GetSolid().GetFaceEnumerator()
+                while face_enumerator.MoveNext():
+                    faces.append(self._read_face(face_enumerator.Current, to_global))
+                solids.append(SolidRecord(
+                    guid=part.Identifier.GUID.ToString(),
+                    name=f"{part.Name} {part.Profile.ProfileString}".strip(),
+                    faces=faces,
+                ))
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to read part solids: {str(e)}")
+        return solids
+
+    def _read_face(self, face, to_global) -> List:
+        """The loops of a solid face as lists of global (x, y, z) points."""
+        loops, moved = [], {}
+        loop_enumerator = face.GetLoopEnumerator()
+        while loop_enumerator.MoveNext():
+            vertices = loop_enumerator.Current.GetVertexEnumerator()
+            loop = []
+            while vertices.MoveNext():
+                vertex = vertices.Current
+                local = (vertex.X, vertex.Y, vertex.Z)
+                point = to_global.Transform(self.TSG.Point(*local))
+                moved[local] = (point.X, point.Y, point.Z)
+                loop.append(local)
+            loops.append(loop)
+
+        # Orient against the face normal before leaving work plane coordinates
+        normal = (face.Normal.X, face.Normal.Y, face.Normal.Z)
+        return [[moved[p] for p in loop] for loop in orient_face(loops, normal)]
 
     def get_element_properties(self, obj) -> ElementProperties:
         """
