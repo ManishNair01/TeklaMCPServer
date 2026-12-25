@@ -143,12 +143,14 @@ class TeklaUtils:
             import Tekla.Structures.Geometry3d as TSG
             import Tekla.Structures.Catalogs as TSC
             import Tekla.Structures.Model.Operations as TSO
+            import Tekla.Structures.Drawing as TSD
 
             self.TSM = TSM
             self.TS = TS
             self.TSG = TSG
             self.TSC = TSC
             self.TSO = TSO
+            self.TSD = TSD
             
         except Exception as e:
             raise TeklaConnectionError(f"Failed to load Tekla assemblies: {str(e)}")

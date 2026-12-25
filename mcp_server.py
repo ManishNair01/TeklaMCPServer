@@ -26,6 +26,7 @@ from models import (
     ComponentAttributes
 )
 from tekla_utils import TeklaUtils, TeklaConnectionError, TeklaAPIError
+import drawings
 import exporters
 import reports
 
@@ -48,6 +49,9 @@ EXPORT_ARGUMENTS = {
         "default": False
     }
 }
+
+
+DRAWING_TYPE = {"type": "string", "enum": list(drawings.KINDS)}
 
 
 # Initialize MCP server
@@ -333,6 +337,85 @@ async def list_tools() -> List[Tool]:
                     "selected_only": {
                         "type": "boolean",
                         "description": "Number only the series of the selected parts",
+                        "default": False
+                    }
+                }
+            }
+        ),
+        Tool(
+            name="list_drawings",
+            description="List the drawings in the model: type, label, mark, name and whether "
+                       "each is up to date.",
+            inputSchema={"type": "object", "properties": {"drawing_type": DRAWING_TYPE}}
+        ),
+        Tool(
+            name="create_drawings",
+            description="CHANGES THE MODEL. Create drawings. single_part and assembly draw the "
+                       "selected parts, one drawing per position number, and need numbering to "
+                       "be up to date (run_numbering). general_arrangement makes one drawing "
+                       "with plan and elevation views of the whole model, or of the space the "
+                       "selected parts take up. No drawing may be open in Tekla. Save the model "
+                       "afterwards to keep them.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "drawing_type": DRAWING_TYPE,
+                    "attributes": {
+                        "type": "string",
+                        "description": "Name of saved drawing properties",
+                        "default": "standard"
+                    },
+                    "name": {
+                        "type": "string",
+                        "description": "General arrangement only: the drawing's name",
+                        "default": "GA"
+                    },
+                    "views": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["plan", "front", "side"]},
+                        "description": "General arrangement only; all three if left out"
+                    },
+                    "scale": {
+                        "type": "number",
+                        "description": "General arrangement only: 50 means 1:50; leave out to "
+                                       "fit the model"
+                    },
+                    "selected_only": {
+                        "type": "boolean",
+                        "description": "General arrangement only: cover the selected parts",
+                        "default": False
+                    }
+                },
+                "required": ["drawing_type"]
+            }
+        ),
+        Tool(
+            name="print_drawings",
+            description="Print drawings to PDF files in the model's PlotFiles folder. Prints "
+                       "every drawing unless some are named or a type is given. No drawing may "
+                       "be open in Tekla.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "drawings": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Marks (P1, A1), names or labels from list_drawings"
+                    },
+                    "drawing_type": DRAWING_TYPE,
+                    "paper_size": {
+                        "type": "string",
+                        "enum": ["Auto", "A0", "A1", "A2", "A3", "A4", "A5"],
+                        "default": "Auto"
+                    },
+                    "color": {
+                        "type": "string",
+                        "enum": ["BlackAndWhite", "GreyScale", "Color"],
+                        "default": "BlackAndWhite"
+                    },
+                    "overwrite": {
+                        "type": "boolean",
+                        "description": "Replace PDF files that already exist",
                         "default": False
                     }
                 }
@@ -669,6 +752,12 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await delete_elements(arguments)
     elif name == "run_numbering":
         return await run_numbering(arguments)
+    elif name == "list_drawings":
+        return await list_drawings(arguments)
+    elif name == "create_drawings":
+        return await create_drawings(arguments)
+    elif name == "print_drawings":
+        return await print_drawings(arguments)
     elif name == "remove_components":
         return await remove_components(arguments)
     elif name == "select_elements_by_filter":
@@ -844,6 +933,58 @@ async def run_numbering(args: Dict[str, Any]) -> str:
                  "button undoes the numbering AND every model change made since.")
     if result["unnumbered"]:
         reply += f" {result['unnumbered']} part(s) still have no number."
+    return reply
+
+
+async def list_drawings(args: Dict[str, Any]) -> str:
+    """List the model's drawings."""
+    found = drawings.list_drawings(tekla_utils, args.get("drawing_type"))
+    if not found:
+        return "There are no drawings of that kind in the model."
+    lines = [f"{len(found)} drawing(s):"]
+    for d in found:
+        title = f", title {d['title']!r}" if d["title"] else ""
+        mark = f", mark {d['mark']}" if d["mark"] else ""
+        lines.append(f"  {d['label']} ({d['type']}{mark}{title}): {d['status']}")
+    return "\n".join(lines)
+
+
+async def create_drawings(args: Dict[str, Any]) -> str:
+    """Create single part, assembly or general arrangement drawings."""
+    kind = args["drawing_type"]
+    attributes = args.get("attributes", "standard")
+    if kind == "general_arrangement":
+        made = drawings.create_general_arrangement(
+            tekla_utils, args.get("name", "GA"), args.get("views"), args.get("scale"),
+            attributes, args.get("selected_only", False))
+        return (f"Created general arrangement drawing {made['label']!r} at 1:{made['scale']:g} "
+                f"with {', '.join(made['views'])} views. Save the model to keep it.")
+
+    result = drawings.create_part_drawings(tekla_utils, kind, attributes)
+    what = "single part" if kind == "single_part" else "assembly"
+    reply = f"Created {len(result['created'])} {what} drawing(s)"
+    reply += f": {', '.join(result['created'])}." if result["created"] else "."
+    if result["existed"]:
+        reply += f" Already had a drawing: {', '.join(result['existed'])}."
+    if result["failed"]:
+        reply += f" Tekla did not create: {', '.join(result['failed'])}."
+    if result["created"]:
+        reply += " Save the model to keep them."
+    return reply
+
+
+async def print_drawings(args: Dict[str, Any]) -> str:
+    """Print drawings to PDF."""
+    result = drawings.print_drawings(
+        tekla_utils, args.get("drawings"), args.get("drawing_type"),
+        args.get("paper_size", "Auto"), args.get("color", "BlackAndWhite"),
+        args.get("overwrite", False))
+    reply = f"Printed {len(result['files'])} drawing(s) to PDF:\n"
+    reply += "".join(f"  {path}\n" for path in result["files"])
+    if result["failed"]:
+        reply += f"Tekla did not print: {', '.join(result['failed'])}.\n"
+    if result["out_of_date"]:
+        reply += f"Warning, not up to date: {', '.join(result['out_of_date'])}.\n"
     return reply
 
 

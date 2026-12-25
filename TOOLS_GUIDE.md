@@ -248,6 +248,28 @@ These work on the parts selected in Tekla. Select first, for example with `selec
 
 ---
 
+## 📐 Drawings
+
+| Tool | What it does |
+|------|--------------|
+| `list_drawings` | Lists the drawings, or those of one `drawing_type`, and whether each is up to date |
+| `create_drawings` | Creates drawings (changes the model; save it afterwards) |
+| `print_drawings` | Prints drawings to PDF in the model's `PlotFiles` folder |
+
+`create_drawings` takes a `drawing_type`:
+
+- `single_part` and `assembly` draw the **selected** parts. There is one drawing per position number, so run numbering first; unnumbered parts are refused. A position that already has a drawing is left as it is.
+- `general_arrangement` makes one drawing with `views` `plan`, `front` and `side` of the whole model, looking along the model's own axes. With `selected_only` the views cover the space the selected parts take up, and anything else inside it shows too. `scale` 50 means 1:50; leave it out to fit the model. `name` sets the drawing name.
+- `attributes` names saved drawing properties (`standard` if left out).
+
+`print_drawings` prints every drawing unless you give `drawings` (marks such as `P1`, names, or labels from the list) or a `drawing_type`. It also takes `paper_size` (`Auto`, `A0` to `A5`) and `color` (`BlackAndWhite`, `GreyScale`, `Color`). Existing PDFs are only replaced with `overwrite`.
+
+- Creating and printing need the drawing editor closed; the tools never close a drawing you have open.
+- Drawings are as Tekla's saved properties make them. Check them before issuing.
+- The Education version puts a watermark on the PDFs.
+
+---
+
 ## 🔩 Connections
 
 `create_connection` joins one main part to one or more secondary parts with a Tekla system connection. Ask, for example, "connect the selected beam to this column with a fin plate".

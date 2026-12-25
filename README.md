@@ -38,6 +38,9 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `mirror_elements` | Mirror selected parts, as copies or in place |
 | `delete_elements` | Delete selected parts, after listing them for confirmation |
 | `run_numbering` | Run Tekla numbering, so parts and assemblies get position marks |
+| `list_drawings` | List the drawings and whether each is up to date |
+| `create_drawings` | Create single part, assembly and general arrangement drawings |
+| `print_drawings` | Print drawings to PDF |
 | `put_components` | Put a one-part detail, such as a base plate, on selected beams or columns |
 | `remove_components` | Remove components from selected elements by name or number |
 | `create_connection` | Connect a main part and secondary parts with a Tekla connection |
@@ -59,7 +62,7 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `export_to_ifc` | IFC4 file from Tekla's own exporter |
 | `generate_reports` | Run the report templates in the model folder |
 
-See [TOOLS_GUIDE.md](TOOLS_GUIDE.md#-export-tools) for the export tools, [Members from a list](TOOLS_GUIDE.md#-members-from-a-list) for `create_steel_members`, [Plates and slabs](TOOLS_GUIDE.md#-plates-and-slabs) for `create_plates`, [Editing parts](TOOLS_GUIDE.md#-editing-parts) and [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
+See [TOOLS_GUIDE.md](TOOLS_GUIDE.md#-export-tools) for the export tools, [Members from a list](TOOLS_GUIDE.md#-members-from-a-list) for `create_steel_members`, [Plates and slabs](TOOLS_GUIDE.md#-plates-and-slabs) for `create_plates`, [Editing parts](TOOLS_GUIDE.md#-editing-parts), [Drawings](TOOLS_GUIDE.md#-drawings) and [Connections](TOOLS_GUIDE.md#-connections) for `create_connection`.
 
 ## 📋 Requirements
 
