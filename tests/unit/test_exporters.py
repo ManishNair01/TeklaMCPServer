@@ -108,6 +108,18 @@ class TestExportPath:
                             .rsplit("/", 1)[-1])
         assert (tmp_path / "Exports").is_dir()
 
+    @pytest.mark.parametrize("outside", [
+        "../parts.csv", "sub/../../parts.csv", "C:/elsewhere/parts.csv",
+        "Z:/parts.csv"])
+    def test_a_path_out_of_the_exports_folder_is_refused(self, tmp_path, outside):
+        with pytest.raises(ValueError, match="only saved in"):
+            self.resolve(tmp_path / "Exports", outside)
+        assert not (tmp_path / "parts.csv").exists()
+
+    def test_subfolder_of_the_exports_folder_is_allowed(self, tmp_path):
+        path = self.resolve(tmp_path, "demo/parts.csv")
+        assert path == str(tmp_path / "demo" / "parts.csv")
+
     def test_relative_name_gets_the_extension(self, tmp_path):
         assert self.resolve(tmp_path, "parts") == str(tmp_path / "parts.csv")
 

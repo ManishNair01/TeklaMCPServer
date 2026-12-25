@@ -67,12 +67,14 @@ These are MCP server tools: ask your MCP client, for example "export the whole m
 | `export_to_step` | One STEP AP214 file with a named solid for each part |
 | `export_to_ifc` | One IFC4 (Reference View) file, written by Tekla |
 
+Files are always saved in the `Exports` folder inside the model folder; a path leading anywhere else is refused.
+
 All four take the same optional arguments:
 
 | Argument | Default | Meaning |
 |----------|---------|---------|
 | `whole_model` | `false` | `false` exports the selected parts; `true` exports every part |
-| `file_path` | timestamped name | File to write. A relative path goes in the model folder's `Exports` folder |
+| `file_path` | timestamped name | File name to use inside the model folder's `Exports` folder |
 | `overwrite` | `false` | An existing file is only replaced when this is `true` |
 
 **Part list columns:** GUID, name, profile, material, material type, class, length (mm), weight (kg). Length and weight are Tekla's `LENGTH` and `WEIGHT` report properties.

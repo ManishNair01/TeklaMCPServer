@@ -32,8 +32,8 @@ import exporters
 EXPORT_ARGUMENTS = {
     "file_path": {
         "type": "string",
-        "description": "File to write. A relative path is taken from the model folder's "
-                       "Exports folder; leave out for a timestamped name there."
+        "description": "File name to use. Files are always saved in the model folder's "
+                       "Exports folder; leave out for a timestamped name."
     },
     "whole_model": {
         "type": "boolean",
@@ -529,7 +529,7 @@ def _prepare_export(args: Dict[str, Any], extension: str):
     info = tekla_utils.get_model_info()
     path = exporters.resolve_export_path(
         args.get("file_path"),
-        default_dir=os.path.join(info["path"], "Exports"),
+        export_dir=os.path.join(info["path"], "Exports"),
         default_stem=os.path.splitext(info["name"])[0],
         extension=extension,
         overwrite=args.get("overwrite", False),

@@ -33,26 +33,31 @@ PART_COLUMNS = ("GUID", "Name", "Profile", "Material", "Material type",
 TOTAL_COLUMNS = ("Group", "Item", "Count", "Total length (m)", "Total weight (kg)")
 
 
-def resolve_export_path(file_path: Optional[str], default_dir: str,
+def resolve_export_path(file_path: Optional[str], export_dir: str,
                         default_stem: str, extension: str,
                         overwrite: bool = False) -> str:
     """
     Decide where to write an export file, and create its folder.
 
     Args:
-        file_path: Path asked for; a relative one is taken from default_dir.
-                   If None, a timestamped name in default_dir is used.
+        file_path: File name asked for, inside export_dir (subfolders are
+                   allowed). If None, a timestamped name is used.
+        export_dir: The only folder that files are written to
         extension: Required extension, such as ".csv"
 
     Raises:
-        ValueError: If the extension is wrong, or the file exists and
-                    overwrite is False
+        ValueError: If the path leads out of export_dir, the extension is
+                    wrong, or the file exists and overwrite is False
     """
     if not file_path:
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         file_path = f"{default_stem}_{stamp}{extension}"
 
-    path = os.path.abspath(os.path.join(default_dir, file_path))
+    path = os.path.abspath(os.path.join(export_dir, file_path))
+    folder = os.path.normcase(os.path.realpath(export_dir)) + os.sep
+    if not os.path.normcase(os.path.realpath(path)).startswith(folder):
+        raise ValueError(f"Exports are only saved in {export_dir}. Give a file "
+                         "name, or leave it out.")
     given = os.path.splitext(path)[1].lower()
     if not given:
         path += extension
