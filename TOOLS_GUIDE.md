@@ -56,6 +56,16 @@ Quick reference for the easy-to-use Tekla automation tools.
 
 ---
 
+## 👁️ Filters, views and custom attributes
+
+| Tool | What it does |
+|------|--------------|
+| `select_elements_by_filter_name` | Selects what a saved selection filter (`.SObjGrp`) matches, such as `Steel-columns`. An unknown name gets the list of filters that exist. |
+| `show_only_selected` | Hides everything but the selection in the active view. `unselected` can be `hidden` (default), `transparent` or `sticks`. Redraw the view in Tekla to undo. |
+| `get_all_elements_udas` | Lists the custom attributes (UDAs) of the selected objects. |
+
+A filter can match more than its name suggests: Tekla's `beam_filter`, for one, also matched assemblies and grids in testing.
+
 ## 🔩 Connections
 
 `create_connection` joins one main part to one or more secondary parts with a Tekla system connection. Ask, for example, "connect the selected beam to this column with a fin plate".

@@ -40,13 +40,10 @@ lifting_anchors: Optional[LiftingAnchorTypes] = None
 # Listed so clients can see what is planned, but nothing behind them touches
 # Tekla yet. They must never report success.
 NOT_IMPLEMENTED_TOOLS = {
-    "select_elements_by_filter_name",
     "select_elements_assemblies_or_main_parts",
     "draw_elements_labels",
-    "show_only_selected",
     "cut_elements_with_zero_class_parts",
     "convert_cut_parts_to_real_parts",
-    "get_all_elements_udas",
 }
 
 
@@ -197,13 +194,14 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="select_elements_by_filter_name",
-            description="Select elements in Tekla model based on a predefined filter name.",
+            description="Select the objects matched by a saved Tekla selection filter. "
+                       "An unknown name gets the list of filters that exist.",
             inputSchema={
                 "type": "object",
                 "properties": {
                     "filter_name": {
                         "type": "string",
-                        "description": "Name of the predefined filter"
+                        "description": "Name of the saved selection filter, such as 'standard'"
                     }
                 },
                 "required": ["filter_name"]
@@ -266,10 +264,18 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="show_only_selected",
-            description="Show only the currently selected elements in the currently active rendered view.",
+            description="Show only the currently selected elements in the currently active "
+                       "rendered view. Changes only the view; redrawing it shows everything again.",
             inputSchema={
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "unselected": {
+                        "type": "string",
+                        "enum": ["hidden", "transparent", "sticks"],
+                        "description": "What happens to everything else",
+                        "default": "hidden"
+                    }
+                }
             }
         ),
         Tool(
@@ -410,6 +416,12 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await set_elements_udas(arguments)
     elif name == "get_elements_properties":
         return await get_elements_properties(arguments)
+    elif name == "select_elements_by_filter_name":
+        return await select_elements_by_filter_name(arguments)
+    elif name == "show_only_selected":
+        return await show_only_selected(arguments)
+    elif name == "get_all_elements_udas":
+        return await get_all_elements_udas(arguments)
     elif name == "zoom_to_selection":
         return await zoom_to_selection(arguments)
     elif name == "generate_reports":
@@ -544,6 +556,45 @@ async def zoom_to_selection(args: Dict[str, Any]) -> str:
     """Zoom model views to the selected parts."""
     views = tekla_utils.zoom_to_selection()
     return f"Zoomed {views} view(s) to the selected parts."
+
+
+async def select_elements_by_filter_name(args: Dict[str, Any]) -> str:
+    """Select what a saved selection filter matches."""
+    filter_name = args["filter_name"]
+    count = tekla_utils.select_by_filter_name(filter_name)
+    if not count:
+        return (f"Filter '{filter_name}' matches nothing. "
+                "The current selection was not changed.")
+    return f"Selected {count} objects with filter '{filter_name}'."
+
+
+async def show_only_selected(args: Dict[str, Any]) -> str:
+    """Show only the selected objects in the current view."""
+    unselected = args.get("unselected", "hidden")
+    count = tekla_utils.show_only_selected(unselected)
+    others = {"hidden": "hidden", "transparent": "transparent",
+              "sticks": "drawn as sticks"}[unselected]
+    return (f"Showing {count} selected objects; everything else is {others}. "
+            "Redraw the view in Tekla to show everything again.")
+
+
+async def get_all_elements_udas(args: Dict[str, Any]) -> str:
+    """List the custom attributes of the selected objects."""
+    selected = tekla_utils.get_selected_objects()
+    if not selected:
+        return "No elements selected. Please select elements first."
+
+    output = f"Custom attributes of {len(selected)} elements:\n\n"
+    for i, obj in enumerate(selected, 1):
+        name = getattr(obj, "Name", None) or type(obj).__name__
+        output += f"{i}. {name} (GUID {obj.Identifier.GUID.ToString()})\n"
+        attributes = tekla_utils.get_user_defined_attributes(obj)
+        if not attributes:
+            output += "   no custom attributes\n"
+        for key in sorted(attributes):
+            output += f"   {key}: {attributes[key]}\n"
+        output += "\n"
+    return output
 
 
 async def generate_reports(args: Dict[str, Any]) -> str:

@@ -34,16 +34,16 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `remove_components` | Remove Tekla components from selected elements |
 | `create_connection` | Connect a main part and secondary parts with a Tekla connection |
 | `select_elements_by_filter` | Select parts by type, name, profile, material, finish, phase |
-| `select_elements_by_filter_name` | Select elements using predefined filter names *(not implemented yet)* |
+| `select_elements_by_filter_name` | Select what a saved Tekla selection filter matches |
 | `select_elements_by_guid` | Select elements by their GUID |
 | `select_elements_assemblies_or_main_parts` | Get assemblies or main parts of selected elements *(not implemented yet)* |
 | `draw_elements_labels` | Draw temporary labels showing element properties *(not implemented yet)* |
 | `zoom_to_selection` | Zoom view to fit selected elements |
-| `show_only_selected` | Show only selected elements in active view *(not implemented yet)* |
+| `show_only_selected` | Show only selected elements in the active view |
 | `cut_elements_with_zero_class_parts` | Perform boolean cuts using class 0 elements *(not implemented yet)* |
 | `convert_cut_parts_to_real_parts` | Convert cut geometry to real model parts *(not implemented yet)* |
 | `set_elements_udas` | Set custom attributes on selected elements |
-| `get_all_elements_udas` | Retrieve all custom attributes from elements *(not implemented yet)* |
+| `get_all_elements_udas` | Retrieve all custom attributes from elements |
 | `get_elements_properties` | Get detailed element properties including weight and custom fields |
 | `generate_reports` | Run the report templates in the model folder |
 
