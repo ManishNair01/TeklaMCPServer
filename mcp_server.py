@@ -58,16 +58,6 @@ element_types: Optional[ElementTypes] = None
 base_components: Optional[BaseComponents] = None
 lifting_anchors: Optional[LiftingAnchorTypes] = None
 
-# Listed so clients can see what is planned, but nothing behind them touches
-# Tekla yet. They must never report success.
-NOT_IMPLEMENTED_TOOLS = {
-    "select_elements_assemblies_or_main_parts",
-    "draw_elements_labels",
-    "cut_elements_with_zero_class_parts",
-    "convert_cut_parts_to_real_parts",
-}
-
-
 def initialize_server():
     """Initialize server with configuration and Tekla connection."""
     global tekla_utils, element_types, base_components, lifting_anchors
@@ -245,7 +235,8 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="select_elements_assemblies_or_main_parts",
-            description="Get assemblies or main parts for the elements selected in Tekla model and select them.",
+            description="From the selected parts, select either every part of their assemblies "
+                       "or just the main part of each assembly.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -260,8 +251,9 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="draw_elements_labels",
-            description="Draw temporary labels for the selected elements in the currently active rendered view. "
-                       "Labels can show: position, GUID, name, profile, material, finish, class, weight, or custom properties.",
+            description="Draw temporary labels for the selected parts in the currently active rendered view. "
+                       "Labels can show: position (part mark), guid, name, profile, material, finish, class, "
+                       "weight, or a custom property (UDA) by name. Redrawing the view removes them.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -301,7 +293,9 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="cut_elements_with_zero_class_parts",
-            description="Performs boolean cuts on selected elements using elements in class 0, with optional deletion of cutting parts.",
+            description="CHANGES THE MODEL. Cut the selected parts with overlapping class 0 parts, with "
+                       "optional deletion of the cutting parts. Class 0 parts in the selection do the "
+                       "cutting; if none is selected, any overlapping class 0 part in the model does.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -315,10 +309,17 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="convert_cut_parts_to_real_parts",
-            description="Convert all cut parts in the selected elements into real model parts.",
+            description="CHANGES THE MODEL. Make a real part from each part cut on the selected parts. "
+                       "The cuts stay unless remove_cuts is true.",
             inputSchema={
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "remove_cuts": {
+                        "type": "boolean",
+                        "description": "Also remove each cut that now has a real part",
+                        "default": False
+                    }
+                }
             }
         ),
         Tool(
@@ -420,9 +421,6 @@ async def list_tools() -> List[Tool]:
         ),
     ]
 
-    for tool in tools:
-        if tool.name in NOT_IMPLEMENTED_TOOLS:
-            tool.description = f"Not implemented yet. {tool.description}"
     return tools
 
 
@@ -450,10 +448,6 @@ async def call_tool(name: str, arguments: Any) -> List[TextContent]:
 async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
     """Route tool calls to appropriate handlers."""
 
-    if name in NOT_IMPLEMENTED_TOOLS:
-        return (f"Not implemented: {name} does not do anything yet. "
-                "Nothing was changed in the Tekla model.")
-
     if name == "put_components":
         return await put_components(arguments)
     elif name == "create_connection":
@@ -474,6 +468,14 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await show_only_selected(arguments)
     elif name == "get_all_elements_udas":
         return await get_all_elements_udas(arguments)
+    elif name == "select_elements_assemblies_or_main_parts":
+        return await select_elements_assemblies_or_main_parts(arguments)
+    elif name == "draw_elements_labels":
+        return await draw_elements_labels(arguments)
+    elif name == "cut_elements_with_zero_class_parts":
+        return await cut_elements_with_zero_class_parts(arguments)
+    elif name == "convert_cut_parts_to_real_parts":
+        return await convert_cut_parts_to_real_parts(arguments)
     elif name == "zoom_to_selection":
         return await zoom_to_selection(arguments)
     elif name == "export_to_csv":
@@ -700,6 +702,56 @@ async def get_all_elements_udas(args: Dict[str, Any]) -> str:
             output += f"   {key}: {attributes[key]}\n"
         output += "\n"
     return output
+
+
+async def select_elements_assemblies_or_main_parts(args: Dict[str, Any]) -> str:
+    """Select whole assemblies, or main parts, from the selection."""
+    selection_type = args["selection_type"]
+    assemblies, parts = tekla_utils.select_assemblies_or_main_parts(selection_type)
+    if selection_type == "main_parts":
+        return f"Selected {parts} main part(s)."
+    return f"Selected {parts} part(s) from {assemblies} assembly(ies)."
+
+
+async def draw_elements_labels(args: Dict[str, Any]) -> str:
+    """Label the selected parts in the active view."""
+    count, empty = tekla_utils.draw_labels(args["label_properties"])
+    reply = f"Labelled {count} parts. Redraw the view in Tekla to remove the labels."
+    if empty:
+        reply += f" No part had a value for: {', '.join(empty)} (shown as '-')."
+    return reply
+
+
+async def cut_elements_with_zero_class_parts(args: Dict[str, Any]) -> str:
+    """Cut the selected parts with class 0 parts."""
+    result = tekla_utils.cut_with_zero_class_parts(args.get("delete_cutting_parts", False))
+    where = "the selection" if result["from_selection"] else "the whole model"
+    reply = (f"Made {result['cuts']} cut(s) in {result['parts']} part(s). "
+             f"Cutting parts were taken from {where}; {result['cutters']} overlapped.")
+    if result["already"]:
+        reply += f" {result['already']} cut(s) were already there and were not repeated."
+    if result["failed"]:
+        reply += f" Tekla refused {result['failed']} cut(s)."
+    if result["deleted"]:
+        reply += f" Deleted {result['deleted']} cutting part(s)."
+    return reply
+
+
+async def convert_cut_parts_to_real_parts(args: Dict[str, Any]) -> str:
+    """Make real parts from the part cuts on the selected parts."""
+    result = tekla_utils.convert_cuts_to_parts(args.get("remove_cuts", False))
+    if not (result["created"] or result["existing"] or result["failed"]):
+        return "The selected parts have no part cuts. Nothing was changed."
+    reply = f"Created {result['created']} part(s) from cuts."
+    if result["created"]:
+        reply += " They are now selected."
+    if result["existing"]:
+        reply += f" {result['existing']} cut(s) already had a matching part."
+    if result["removed"]:
+        reply += f" Removed {result['removed']} cut(s)."
+    if result["failed"]:
+        reply += f" Tekla refused {result['failed']} part(s)."
+    return reply
 
 
 async def generate_reports(args: Dict[str, Any]) -> str:

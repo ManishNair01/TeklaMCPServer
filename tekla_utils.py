@@ -37,6 +37,10 @@ CONNECTION_NAMES = {
 }
 
 
+# Parts of this class are used to cut other parts
+CUTTING_CLASS = "0"
+
+
 # Where each filter criterion is read from on a Tekla part (phase is a method call).
 PART_FIELDS = {
     "tekla_class": attrgetter("Class"),
@@ -604,6 +608,295 @@ class TeklaUtils:
         if view is None:
             raise TeklaAPIError("No model view is active.")
         return count
+
+    def select_assemblies_or_main_parts(self, selection_type: str) -> Tuple[int, int]:
+        """
+        Widen the selection to whole assemblies, or narrow it to main parts.
+
+        Args:
+            selection_type: "assemblies" (every part of each assembly) or
+                            "main_parts"
+
+        Returns:
+            Number of assemblies, and number of parts selected
+
+        Raises:
+            ValueError: If no part is selected
+        """
+        if selection_type not in ("assemblies", "main_parts"):
+            raise ValueError("selection_type must be 'assemblies' or 'main_parts'.")
+
+        selected = [obj for obj in self.get_selected_objects()
+                    if isinstance(obj, (self.TSM.Part, self.TSM.Assembly))]
+        if not selected:
+            raise ValueError("No parts are selected. Select parts first.")
+
+        try:
+            assemblies = {}
+            for obj in selected:
+                assembly = (obj if isinstance(obj, self.TSM.Assembly)
+                            else obj.GetAssembly())
+                # A part of a subassembly names that one, not the whole assembly
+                while assembly.GetAssembly() is not None:
+                    assembly = assembly.GetAssembly()
+                assemblies[assembly.Identifier.ID] = assembly
+
+            parts = {}
+            for assembly in assemblies.values():
+                found = (self._assembly_parts(assembly)
+                         if selection_type == "assemblies"
+                         else [assembly.GetMainPart()])
+                for part in found:
+                    if part is not None:
+                        parts[part.Identifier.ID] = part
+            if parts:
+                self.select_objects(list(parts.values()))
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to select {selection_type}: {str(e)}")
+        return len(assemblies), len(parts)
+
+    def _assembly_parts(self, assembly) -> List:
+        """The main, secondary and subassembly parts of an assembly."""
+        parts = [assembly.GetMainPart()]
+        parts += [obj for obj in assembly.GetSecondaries()
+                  if isinstance(obj, self.TSM.Part)]
+        for sub_assembly in assembly.GetSubAssemblies():
+            parts += self._assembly_parts(sub_assembly)
+        return parts
+
+    def draw_labels(self, properties: List[str]) -> Tuple[int, List[str]]:
+        """
+        Write temporary labels on the selected parts in the active view.
+
+        The model is not changed; redrawing the view removes the labels.
+
+        Args:
+            properties: What to show: position (part mark), guid, name, profile,
+                        material, finish, class, weight, or the name of a UDA
+
+        Returns:
+            Number of parts labelled, and the properties that no part had
+
+        Raises:
+            ValueError: If no part is selected or no property is given
+            TeklaAPIError: If no model view is active
+        """
+        if not properties:
+            raise ValueError("Say which properties to show.")
+        parts = self._selected_parts()
+        if self.TSM.UI.ViewHandler.GetActiveView() is None:
+            raise TeklaAPIError("No model view is active.")
+
+        try:
+            drawer = self.TSM.UI.GraphicsDrawer()
+            black = self.TSM.UI.Color(0, 0, 0)
+            seen = set()
+            for part in parts:
+                values = [self._label_value(part, name) for name in properties]
+                seen.update(n for n, v in zip(properties, values) if v)
+                text = " | ".join(v or "-" for v in values)
+                low, high = self._box(part)
+                middle = self.TSG.Point(*[(a + b) / 2 for a, b in zip(low, high)])
+                drawer.DrawText(middle, text[:511], black)  # Tekla's length limit
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to draw labels: {str(e)}")
+        return len(parts), [name for name in properties if name not in seen]
+
+    def _label_value(self, part, name: str) -> str:
+        """One property of a part as label text; empty if it has none."""
+        key = name.strip().casefold()
+        if key == "guid":
+            return str(part.Identifier.GUID)
+        if key == "weight":
+            weight = self._report(part, "WEIGHT", 0.0)
+            return "" if weight is None else f"{weight:.2f} kg"
+        if key == "position":
+            return str(self._report(part, "PART_POS", "") or "")
+        field = "tekla_class" if key == "class" else key
+        if field in PART_FIELDS:
+            return str(PART_FIELDS[field](part) or "")
+        value = self.get_user_defined_attributes(part).get(name)
+        return "" if value is None else str(value)
+
+    def cut_with_zero_class_parts(self, delete_cutting_parts: bool = False) -> Dict[str, Any]:
+        """
+        Cut the selected parts with the class 0 parts that overlap them.
+
+        Class 0 parts in the selection do the cutting; if none is selected, any
+        class 0 part in the model that overlaps does. A cut that is already
+        there is not repeated, and one that removes no material is taken back.
+
+        Returns:
+            "cuts" made, "parts" cut, "cutters" used, cuts "already" there,
+            "failed" cuts, cutting parts "deleted", and "from_selection"
+
+        Raises:
+            ValueError: If there is nothing to cut or to cut with
+                        (the model is not changed)
+        """
+        selected = self._selected_parts()
+        targets = [part for part in selected if part.Class != CUTTING_CLASS]
+        if not targets:
+            raise ValueError("Select at least one part to cut (one that is not class 0).")
+        cutters = [part for part in selected if part.Class == CUTTING_CLASS]
+        from_selection = bool(cutters)
+        if not cutters:
+            cutters = [part for part in self._all_parts() if part.Class == CUTTING_CLASS]
+        if not cutters:
+            raise ValueError("There are no class 0 parts to cut with. Nothing was changed.")
+
+        try:
+            cuts = already = failed = 0
+            cut_parts, used = set(), {}
+            for target in targets:
+                done = [self._shape(cut.OperativePart) for cut in self._cuts_of(target)]
+                box = self._box(target)
+                for cutter in cutters:
+                    if not self._overlap(box, self._box(cutter)):
+                        continue
+                    if self._shape(cutter) in done:
+                        already += 1
+                    else:
+                        made = self._cut(target, cutter)
+                        if made is None:
+                            failed += 1
+                        if not made:
+                            continue
+                        cuts += 1
+                        cut_parts.add(target.Identifier.ID)
+                    used[cutter.Identifier.ID] = cutter
+
+            deleted = 0
+            if delete_cutting_parts:
+                for cutter in used.values():
+                    deleted += bool(cutter.Delete())
+                self.model.CommitChanges()
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to cut parts: {str(e)}")
+
+        return {"cuts": cuts, "parts": len(cut_parts), "cutters": len(used),
+                "already": already, "failed": failed, "deleted": deleted,
+                "from_selection": from_selection}
+
+    def _cut(self, target, cutter) -> Optional[bool]:
+        """Cut target with cutter. True if material went, None if Tekla refused."""
+        before = self._report(target, "VOLUME", 0.0)
+        # A fresh copy: its class is changed for the cut only, never saved
+        operative = self.model.SelectModelObject(cutter.Identifier)
+        operative.Class = self.TSM.BooleanPart.BooleanOperativeClassName
+        cut = self.TSM.BooleanPart()
+        cut.Father = target
+        if not (cut.SetOperativePart(operative) and cut.Insert()):
+            return None
+        self.model.CommitChanges()
+
+        after = self._report(self.model.SelectModelObject(target.Identifier),
+                             "VOLUME", 0.0)
+        if before is not None and after is not None and after > before - 1:
+            cut.Delete()  # the boxes overlapped but the shapes did not
+            self.model.CommitChanges()
+            return False
+        return True
+
+    def convert_cuts_to_parts(self, remove_cuts: bool = False) -> Dict[str, int]:
+        """
+        Make a real part out of each part cut on the selected parts.
+
+        Where a part of the same profile and extent already is, no second one is
+        made. The new parts are left selected.
+
+        Args:
+            remove_cuts: Also remove each cut that now has a real part
+
+        Returns:
+            Parts "created", cuts whose part was already "existing",
+            cuts "removed" and "failed"
+
+        Raises:
+            ValueError: If no part is selected
+        """
+        parts = self._selected_parts()
+        try:
+            cuts = [cut for part in parts for cut in self._cuts_of(part)]
+            real = self._all_parts() if cuts else []
+            profiles = {cut.OperativePart.Profile.ProfileString for cut in cuts}
+            shapes = [self._shape(p) for p in real
+                      if p.Profile.ProfileString in profiles]
+
+            created, existing, removed, failed = [], 0, 0, 0
+            for cut in cuts:
+                operative = cut.OperativePart
+                shape = self._shape(operative)
+                if shape in shapes:
+                    existing += 1
+                else:
+                    if operative.Class in ("", self.TSM.BooleanPart.BooleanOperativeClassName):
+                        operative.Class = CUTTING_CLASS
+                    if not operative.Insert():
+                        failed += 1
+                        continue
+                    created.append(operative)
+                    shapes.append(shape)
+                if remove_cuts:
+                    removed += bool(cut.Delete())
+
+            if created or removed:
+                self.model.CommitChanges()
+            if created:
+                self.select_objects(created)
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to convert cuts: {str(e)}")
+
+        return {"created": len(created), "existing": existing,
+                "removed": removed, "failed": failed}
+
+    def _selected_parts(self) -> List:
+        """The selected parts. Raises ValueError if there are none."""
+        parts = [obj for obj in self.get_selected_objects()
+                 if isinstance(obj, self.TSM.Part)]
+        if not parts:
+            raise ValueError("No parts are selected. Select parts first.")
+        return parts
+
+    def _all_parts(self) -> List:
+        """Every part in the model."""
+        try:
+            objects = self.model.GetModelObjectSelector().GetAllObjects()
+            return [obj for obj in self._read_all(objects)
+                    if isinstance(obj, self.TSM.Part)]
+        except Exception as e:
+            raise TeklaAPIError(f"Failed to read the model: {str(e)}")
+
+    def _cuts_of(self, part) -> List:
+        """The part cuts on a part (not cut planes, fittings or added material)."""
+        cut_type = self.TSM.BooleanPart.BooleanTypeEnum.BOOLEAN_CUT
+        return [item for item in self._read_all(part.GetBooleans())
+                if isinstance(item, self.TSM.BooleanPart) and item.Type == cut_type]
+
+    @staticmethod
+    def _box(part) -> Tuple[tuple, tuple]:
+        """The lowest and highest corner of a part's solid."""
+        solid = part.GetSolid()
+        return tuple((point.X, point.Y, point.Z)
+                     for point in (solid.MinimumPoint, solid.MaximumPoint))
+
+    def _shape(self, part) -> tuple:
+        """Enough to tell whether two parts are the same piece in the same place."""
+        low, high = self._box(part)
+        return (part.Profile.ProfileString,
+                tuple(round(value) for value in low + high))
+
+    @staticmethod
+    def _overlap(first, second) -> bool:
+        """Whether two boxes share some volume, not just a face."""
+        return all(min(first[1][i], second[1][i]) - max(first[0][i], second[0][i]) > 0.5
+                   for i in range(3))
+
+    @staticmethod
+    def _report(obj, name: str, default):
+        """A report property of a model object, or None if it has none."""
+        found, value = obj.GetReportProperty(name, default)  # .NET ref parameter
+        return value if found else None
 
     def get_element_properties(self, obj) -> ElementProperties:
         """
