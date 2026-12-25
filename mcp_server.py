@@ -578,13 +578,16 @@ async def set_elements_udas(args: Dict[str, Any]) -> str:
     if not selected:
         return "No elements selected. Please select elements first."
     
-    success_count = 0
-    for obj in selected:
-        for attr_name, value in attributes.items():
-            if tekla_utils.set_user_defined_attribute(obj, attr_name, value, keep_existing):
-                success_count += 1
+    results = [tekla_utils.set_user_defined_attribute(obj, name, value, keep_existing)
+               for obj in selected
+               for name, value in attributes.items()]
     
-    return f"Set {len(attributes)} attributes on {len(selected)} elements. {success_count} successful operations."
+    reply = f"Set {results.count(True)} value(s) on {len(selected)} element(s)."
+    if results.count(None):
+        reply += f" Kept {results.count(None)} existing value(s)."
+    if results.count(False):
+        reply += f" Tekla refused {results.count(False)}."
+    return reply
 
 
 async def get_elements_properties(args: Dict[str, Any]) -> str:
@@ -598,6 +601,8 @@ async def get_elements_properties(args: Dict[str, Any]) -> str:
     results = []
     for obj in selected:
         props = tekla_utils.get_element_properties(obj)
+        if include_custom:
+            props.custom_properties = tekla_utils.get_user_defined_attributes(obj)
         results.append(props.model_dump())
     
     # Format output
@@ -607,8 +612,17 @@ async def get_elements_properties(args: Dict[str, Any]) -> str:
         output += f"   GUID: {props['guid']}\n"
         output += f"   Material: {props['material']}\n"
         output += f"   Class: {props['tekla_class']}\n"
+        if props['finish']:
+            output += f"   Finish: {props['finish']}\n"
+        if props['position']:
+            output += f"   Start point: {props['position']}\n"
         if props['weight']:
             output += f"   Weight: {props['weight']} kg\n"
+        if include_custom:
+            custom = props['custom_properties']
+            output += "   Custom properties:" + ("\n" if custom else " none\n")
+            for key in sorted(custom):
+                output += f"     {key}: {custom[key]}\n"
         output += "\n"
     
     return output

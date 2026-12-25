@@ -14,7 +14,7 @@
 > - `zoom_to_selection` now works.
 > - Added `create_connection`, `export_to_csv`, `export_to_xlsx`, `export_to_step`, `export_to_ifc` and `generate_reports`.
 >
-> Selection by filter and GUID, element properties and zoom were checked against Tekla Structures 2026 (Education). Setting attributes and adding or removing components have not been checked live.
+> Selection by filter and GUID, element properties, setting attributes and zoom were checked against Tekla Structures 2026 (Education). Adding and removing components have not been checked live.
 
 This server facilitates interaction with Tekla Structures, helping users speed up modeling processes. It acts as a bridge between users and Tekla, enabling automated workflows and improving efficiency.
 

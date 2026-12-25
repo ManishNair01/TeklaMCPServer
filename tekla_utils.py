@@ -1145,7 +1145,8 @@ class TeklaUtils:
             raise TeklaAPIError(f"Failed to remove component: {str(e)}")
 
     def set_user_defined_attribute(self, obj, attribute_name: str, 
-                                   value: Any, keep_existing: bool = False) -> bool:
+                                   value: Any,
+                                   keep_existing: bool = False) -> Optional[bool]:
         """
         Set user-defined attribute on an object.
         
@@ -1156,16 +1157,17 @@ class TeklaUtils:
             keep_existing: If True, don't overwrite existing non-empty values
             
         Returns:
-            True if setting was successful
+            True if set, False if Tekla refused it, None if the existing
+            value was kept
         """
         try:
             if keep_existing:
-                current_value = None
-                obj.GetUserProperty(attribute_name, current_value)
-                if current_value:
-                    return False
+                current = self.get_user_defined_attributes(obj).get(attribute_name)
+                if current not in (None, ""):  # 0 is a value too
+                    return None
             
-            obj.SetUserProperty(attribute_name, value)
+            if not obj.SetUserProperty(attribute_name, value):
+                return False
             obj.Modify()
             self.model.CommitChanges()
             return True
