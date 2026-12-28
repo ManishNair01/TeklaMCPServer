@@ -40,6 +40,7 @@ Tekla MCP Server uses AI-powered natural language processing to make interaction
 | `run_numbering` | Run Tekla numbering, so parts and assemblies get position marks |
 | `list_drawings` | List the drawings and whether each is up to date |
 | `create_drawings` | Create single part, assembly and general arrangement drawings |
+| `add_report_to_drawing` | Draw a report, such as the material summary, on a drawing sheet |
 | `print_drawings` | Print drawings to PDF |
 | `put_components` | Put a one-part detail, such as a base plate, on selected beams or columns |
 | `remove_components` | Remove components from selected elements by name or number |

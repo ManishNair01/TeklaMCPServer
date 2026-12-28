@@ -6,7 +6,8 @@ Nothing here talks to Tekla: TeklaUtils.create_report asks Tekla for a report.
 import glob
 import os
 import time
-from typing import List, Optional
+from html.parser import HTMLParser
+from typing import List, Optional, Tuple
 
 
 TEMPLATE_EXTENSION = ".rpt"
@@ -49,6 +50,94 @@ def choose_templates(requested: Optional[List[str]], model_dir: str) -> List[str
         if by_name[key] not in chosen:
             chosen.append(by_name[key])
     return chosen
+
+
+def summary_template(requested: Optional[str], model_dir: str) -> str:
+    """
+    The template asked for, or the model folder's material summary.
+
+    Raises:
+        ValueError: If there is no such template, or no single material summary
+    """
+    if requested:
+        return choose_templates([requested], model_dir)[0]
+    found = [name for name in choose_templates(None, model_dir)
+             if "material summary" in name.casefold()]
+    if len(found) != 1:
+        raise ValueError(f"{len(found)} material summary templates in the model folder"
+                         f"{': ' + '; '.join(found) if found else ''}. Name the report "
+                         "to use.")
+    return found[0]
+
+
+class _TableReader(HTMLParser):
+    """Collects the cells of each table row.
+
+    Tekla templates often leave a cell unclosed, so a new cell or row ends the
+    one before it.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.rows = []
+        self._row = None
+        self._cell = None
+        self._spacer = False
+
+    def handle_starttag(self, tag, attributes):
+        if tag == "tr":
+            self._end_row()
+            self._row = []
+        elif tag in ("td", "th") and self._row is not None:
+            self._end_cell()
+            self._cell = []
+            self._spacer = "colspan" in dict(attributes)
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th"):
+            self._end_cell()
+        elif tag in ("tr", "table"):
+            self._end_row()
+
+    def handle_data(self, data):
+        if self._cell is not None:
+            self._cell.append(data)
+
+    def _end_cell(self):
+        if self._cell is None:
+            return
+        text = " ".join("".join(self._cell).split())
+        # an empty cell spanning columns only indents the table
+        if text or not self._spacer:
+            self._row.append(text)
+        self._cell = None
+
+    def _end_row(self):
+        if self._row is None:
+            return
+        self._end_cell()
+        if any(self._row):
+            self.rows.append(self._row)
+        self._row = None
+
+
+def parse_table(html: str) -> Tuple[List[str], List[List[str]]]:
+    """
+    Read the table in an HTML report.
+
+    Returns:
+        The lines above the table, such as the project and date, and the rows of
+        the table, which are those with the most cells
+    """
+    reader = _TableReader()
+    reader.feed(html)
+    reader.close()
+    columns = max((len(row) for row in reader.rows), default=0)
+    if columns < 2:
+        return [], []
+    notes = [": ".join(cell.rstrip(": ") for cell in row if cell)
+             for row in reader.rows if len(row) < columns]
+    return notes, [row for row in reader.rows if len(row) == columns]
 
 
 def report_file_name(template: str) -> str:

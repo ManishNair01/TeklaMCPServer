@@ -254,7 +254,8 @@ These work on the parts selected in Tekla. Select first, for example with `selec
 |------|--------------|
 | `list_drawings` | Lists the drawings, or those of one `drawing_type`, and whether each is up to date |
 | `create_drawings` | Creates drawings (changes the model; save it afterwards) |
-| `print_drawings` | Prints drawings to PDF in the model's `PlotFiles` folder |
+| `add_report_to_drawing` | Draws a report, such as the material summary, as a table on a drawing sheet (changes the drawing) |
+| `print_drawings` | Prints drawings to PDF, one file each |
 
 `create_drawings` takes a `drawing_type`:
 
@@ -263,6 +264,10 @@ These work on the parts selected in Tekla. Select first, for example with `selec
 - `attributes` names saved drawing properties (`standard` if left out).
 
 `print_drawings` prints every drawing unless you give `drawings` (marks such as `P1`, names, or labels from the list) or a `drawing_type`. It also takes `paper_size` (`Auto`, `A0` to `A5`) and `color` (`BlackAndWhite`, `GreyScale`, `Color`). Existing PDFs are only replaced with `overwrite`.
+
+PDFs go to the "File location" that Tekla's Print drawings dialog last saved for the model, such as `.\PDF\A4\`, or to `PlotFiles` if it has saved none. The dialog's file prefix and scale are not used. The reply gives each file's path and page size, and the reason for any drawing that was not printed. Nothing needs to be selected in the drawing list.
+
+`add_report_to_drawing` runs a report template that writes an HTML table (`.xls.rpt`) and draws the result on a sheet. By default that is the model folder's material summary on the only general arrangement, in the `top_right` `corner`. The table is ordinary lines and text: run the tool again after the model changes, which replaces it.
 
 - Creating and printing need the drawing editor closed; the tools never close a drawing you have open.
 - Drawings are as Tekla's saved properties make them. Check them before issuing.

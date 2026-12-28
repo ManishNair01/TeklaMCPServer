@@ -123,6 +123,7 @@ The server will:
 29. **list_drawings** - List the drawings
 30. **create_drawings** - Create single part, assembly and general arrangement drawings (changes the model)
 31. **print_drawings** - Print drawings to PDF
+32. **add_report_to_drawing** - Draw a report as a table on a drawing sheet (changes the drawing)
 
 ## ⚠️ Important Notes
 

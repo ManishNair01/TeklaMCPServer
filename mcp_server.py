@@ -390,8 +390,37 @@ async def list_tools() -> List[Tool]:
             }
         ),
         Tool(
+            name="add_report_to_drawing",
+            description="CHANGES A DRAWING. Draw a report as a table on a drawing sheet, such "
+                       "as the material summary on a general arrangement, and save the drawing. "
+                       "Replaces the table it drew before from the same report. No drawing may "
+                       "be open in Tekla.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "drawing": {
+                        "type": "string",
+                        "description": "Mark, name or label from list_drawings; leave out for "
+                                       "the only general arrangement"
+                    },
+                    "report": {
+                        "type": "string",
+                        "description": "Report template in the model folder that writes an HTML "
+                                       "table (.xls.rpt); leave out for the material summary"
+                    },
+                    "corner": {
+                        "type": "string",
+                        "enum": list(drawings.CORNERS),
+                        "default": "top_right"
+                    }
+                }
+            }
+        ),
+        Tool(
             name="print_drawings",
-            description="Print drawings to PDF files in the model's PlotFiles folder. Prints "
+            description="Print drawings to PDF files, one each, in the folder the model's Print "
+                       "drawings dialog uses, or PlotFiles if it has saved none. Returns each "
+                       "file's path and page size, and why any drawing was not printed. Prints "
                        "every drawing unless some are named or a type is given. No drawing may "
                        "be open in Tekla.",
             inputSchema={
@@ -758,6 +787,8 @@ async def handle_tool_call(name: str, arguments: Dict[str, Any]) -> str:
         return await create_drawings(arguments)
     elif name == "print_drawings":
         return await print_drawings(arguments)
+    elif name == "add_report_to_drawing":
+        return await add_report_to_drawing(arguments)
     elif name == "remove_components":
         return await remove_components(arguments)
     elif name == "select_elements_by_filter":
@@ -979,12 +1010,33 @@ async def print_drawings(args: Dict[str, Any]) -> str:
         tekla_utils, args.get("drawings"), args.get("drawing_type"),
         args.get("paper_size", "Auto"), args.get("color", "BlackAndWhite"),
         args.get("overwrite", False))
-    reply = f"Printed {len(result['files'])} drawing(s) to PDF:\n"
-    reply += "".join(f"  {path}\n" for path in result["files"])
+    asked = len(result["files"]) + len(result["failed"])
+    reply = (f"Printed {len(result['files'])} of {asked} drawing(s) to PDF in "
+             f"{result['folder']}\n")
+    reply += "".join(f"  {path} ({size[0]} x {size[1]} mm)\n"
+                     for path, size in zip(result["files"], result["sizes"]))
     if result["failed"]:
-        reply += f"Tekla did not print: {', '.join(result['failed'])}.\n"
+        reply += "Not printed:\n"
+        reply += "".join(f"  {label}: {reason}\n" for label, reason in result["failed"])
+    if result["warnings"]:
+        reply += "".join(f"Warning, {warning}.\n" for warning in result["warnings"])
     if result["out_of_date"]:
         reply += f"Warning, not up to date: {', '.join(result['out_of_date'])}.\n"
+    return reply
+
+
+async def add_report_to_drawing(args: Dict[str, Any]) -> str:
+    """Draw a report as a table on a drawing sheet."""
+    made = drawings.add_report(tekla_utils, args.get("drawing"), args.get("report"),
+                               args.get("corner", "top_right"))
+    reply = (f"Put {made['template']} on {made['label']} as a table of {made['rows']} "
+             "rows and saved the drawing. It does not update itself: run this again "
+             "after the model changes.")
+    if made["replaced"]:
+        reply += " The earlier table from this report was replaced."
+    if made["overlaps"]:
+        reply += (f" Warning: it covers part of {', '.join(made['overlaps'])}. "
+                  "Try another corner, or move it in Tekla.")
     return reply
 
 
