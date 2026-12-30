@@ -1331,17 +1331,18 @@ class TeklaUtils:
 
         batch = batch or time.strftime("%Y%m%d-%H%M%S")
         made = []
-        try:
-            for spec in specs:
-                made.append(self._insert_member(spec, batch))
-            if grid_values:
-                self._insert_grid(grid_values, replace_grid)
-            self.model.CommitChanges()
-        except Exception as e:
-            for member in made:
-                member.Delete()
-            self.model.CommitChanges()
-            raise TeklaAPIError(f"Failed to create members, nothing was kept: {str(e)}")
+        with self._model_coordinates():
+            try:
+                for spec in specs:
+                    made.append(self._insert_member(spec, batch))
+                if grid_values:
+                    self._insert_grid(grid_values, replace_grid)
+                self.model.CommitChanges()
+            except Exception as e:
+                for member in made:
+                    member.Delete()
+                self.model.CommitChanges()
+                raise TeklaAPIError(f"Failed to create members, nothing was kept: {str(e)}")
         return {"members": len(made), "batch": batch, "grid": bool(grid_values)}
 
     def remove_members(self, batch: str) -> int:

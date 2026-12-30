@@ -149,3 +149,25 @@ def test_tool_reads_a_member_file(monkeypatch, tmp_path):
 
     assert "Created 1 member(s)" in reply and "b1" in reply
     assert tekla.create_members.call_args.args[0][0]["material"] == "S355JR"
+
+
+@pytest.mark.parametrize("works", [True, False])
+def test_members_go_to_global_coordinates_whatever_the_work_plane(works):
+    utils = make_utils()
+    planes = utils.model.GetWorkPlaneHandler.return_value
+    before = planes.GetCurrentTransformationPlane.return_value
+    seen = []
+
+    def insert():
+        seen.append(planes.SetCurrentTransformationPlane.call_args.args[0])
+        return works
+
+    utils.TSM.Beam.side_effect = lambda *args: MagicMock(Insert=insert)
+    if works:
+        utils.create_members([BEAM])
+    else:
+        with pytest.raises(Exception, match="nothing was kept"):
+            utils.create_members([BEAM])
+
+    assert seen == [utils.TSM.TransformationPlane.return_value]
+    assert planes.SetCurrentTransformationPlane.call_args.args[0] is before
