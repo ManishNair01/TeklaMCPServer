@@ -4,3 +4,4 @@ pydantic>=2.0.0
 pytest>=7.0.0
 pyinstaller>=6.0.0
 openpyxl>=3.1  # .xlsx export
+pypdfium2>=5.16.1  # scale and paper of printed drawings

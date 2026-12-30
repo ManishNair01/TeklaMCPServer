@@ -2,9 +2,12 @@
 
 import os
 import re
+import time
+from functools import partial
 from typing import Any, Dict, List, Optional
 
 import exporters
+import printing
 
 
 KINDS = {
@@ -142,19 +145,26 @@ def print_drawings(utils, names: Optional[List[str]] = None, kind: Optional[str]
                    paper_size: str = "Auto", color: str = "BlackAndWhite",
                    overwrite: bool = False) -> Dict[str, Any]:
     """
-    Print drawings to PDF files in the model's PlotFiles folder.
+    Print drawings to PDF files, one each, true to scale if the paper allows it.
+
+    They go to the folder the Print drawings dialog uses for this model, or to
+    PlotFiles if it has saved none.
 
     Args:
         names: Drawing marks, names or list labels; every drawing if None
         kind: Only print drawings of this kind
-        paper_size: "Auto" or "A0" to "A5"
+        paper_size: "A0" to "A5", or "Auto" for the smallest that holds the sheet
         color: "BlackAndWhite", "GreyScale" or "Color"
         overwrite: Replace PDF files that are already there
 
     Returns:
-        The "files" written, the labels that "failed" and the labels printed
-        though "out_of_date"
+        The "folder", the "files" written and checked, their page "sizes" and
+        "scales", 1 being full size and None unknown, "failed" as (label, reason),
+        "warnings" and the labels printed though "out_of_date"
     """
+    if paper_size != "Auto" and paper_size not in printing.PAPER_SIZES:
+        raise ValueError(f"Unknown paper size: {paper_size}. Use Auto or "
+                         f"{', '.join(printing.PAPER_SIZES)}.")
     handler = _ready_handler(utils)
     drawings = _drawings(utils, handler, kind)
     if names:
@@ -169,7 +179,7 @@ def print_drawings(utils, names: Optional[List[str]] = None, kind: Optional[str]
     if not drawings:
         raise ValueError("There are no drawings to print.")
 
-    folder = os.path.join(utils.get_model_info()["path"], "PlotFiles")
+    folder = printing.pdf_folder(utils.get_model_info()["path"])
     jobs, taken = [], set()
     for drawing in drawings:
         stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", _label(drawing)).strip(" .") or "drawing"
@@ -179,23 +189,109 @@ def print_drawings(utils, names: Optional[List[str]] = None, kind: Optional[str]
         taken.add(path.lower())
         exporters.check_free(path, overwrite)
         jobs.append((drawing, path))
-    os.makedirs(folder, exist_ok=True)
+    printing.check_writable(folder)
+    session = printing.ensure_session_name()
 
-    result = {"files": [], "failed": [], "out_of_date": []}
+    result = {"folder": folder, "files": [], "sizes": [], "scales": [], "failed": [],
+              "warnings": [], "out_of_date": []}
     for drawing, path in jobs:
-        attributes = utils.TSD.DPMPrinterAttributes()
-        attributes.OutputType = utils.TSD.DotPrintOutputType.PDF
-        attributes.PaperSize = getattr(utils.TSD.DotPrintPaperSize, paper_size)
-        attributes.ColorMode = getattr(utils.TSD.DotPrintColor, color)
-        status = str(drawing.UpToDateStatus)
-        before = _modified(path)
-        if handler.PrintDrawing(drawing, attributes, path) and _modified(path) not in (None, before):
-            result["files"].append(path)
-            if status not in UP_TO_DATE:
-                result["out_of_date"].append(f"{_label(drawing)} ({status})")
-        else:
-            result["failed"].append(_label(drawing))
+        label, status = _label(drawing), str(drawing.UpToDateStatus)
+        write = partial(_write_pdf, utils, handler, drawing, path, color, session)
+        try:
+            size, scale, notes = _print_to_scale(write, drawing, path, paper_size)
+        except ValueError as error:
+            result["failed"].append((label, str(error)))
+            continue
+        except Exception as error:
+            result["failed"].append(
+                (label, f"Tekla's print call raised {type(error).__name__}: {error}"))
+            continue
+        result["files"].append(path)
+        result["sizes"].append(size)
+        result["scales"].append(scale)
+        result["warnings"] += [f"{label}: {note}" for note in notes]
+        if paper_size != "Auto" and not printing.is_paper(size, paper_size):
+            result["warnings"].append(
+                f"{label}: asked for {paper_size}, but the page is {size[0]} x {size[1]} mm")
+        if status not in UP_TO_DATE:
+            result["out_of_date"].append(f"{label} ({status})")
     return result
+
+
+def _print_to_scale(write, drawing, path: str, paper_size: str):
+    """
+    Print a drawing at full size, or shrunk to fit if the paper is too small for it.
+
+    Returns the page size, the scale it was printed at and what to warn about.
+    """
+    view, notes = drawing.GetSheet(), []
+    sheet = float(view.Width), float(view.Height)
+    paper = printing.PAPER_SIZES.get(paper_size)    # none for Auto
+    full_size = not paper or printing.fits(sheet, paper)
+    if full_size:
+        # Left to itself, Tekla scales the sheet to fill the paper. At full size it
+        # wants a margin around it as well, so it chooses a page that is big enough
+        size, place = write("Auto", 1.0), printing.placed(path, sheet)
+        if place and not printing.holds(size, place[1]):
+            os.remove(path)    # cut off, being bigger than any paper Tekla has
+            full_size = False
+    if not full_size:
+        size, place = write(paper_size, None), printing.placed(path, sheet)
+    elif place:
+        try:
+            printing.set_paper(path, place[1], paper or printing.best_paper(sheet, size))
+            size = printing.page_size(path)
+        except (OSError, RuntimeError) as error:
+            notes.append("its page is as Tekla made it, with the sheet off centre, because "
+                         f"the PDF could not be changed ({error})")
+
+    scale = place[0] if place else None
+    if scale is None:
+        notes.append("could not check that it is complete and to scale")
+    elif not printing.is_full_size(scale):
+        why = "" if full_size else (
+            f" because its {sheet[0]:.0f} x {sheet[1]:.0f} mm sheet does not fit on "
+            f"{paper_size if paper else 'any paper Tekla has'}")
+        notes.append(f"not to scale, printed at {scale:.1%} of full size{why}")
+    return size, scale, notes
+
+
+def _write_pdf(utils, handler, drawing, path: str, color: str, session: str, paper: str,
+               scaling: Optional[float]):
+    """
+    Have Tekla print a drawing to a PDF, scaled to fill the paper if scaling is None.
+
+    Returns the page size. Raises ValueError saying why if there is no PDF.
+    """
+    attributes = utils.TSD.DPMPrinterAttributes()
+    attributes.OutputType = utils.TSD.DotPrintOutputType.PDF
+    attributes.PaperSize = getattr(utils.TSD.DotPrintPaperSize, paper)
+    attributes.ColorMode = getattr(utils.TSD.DotPrintColor, color)
+    if scaling:
+        attributes.ScalingMethod = utils.TSD.DotPrintScalingType.Scale
+        attributes.ScaleFactor = scaling
+    before, started = _modified(path), time.time()
+    accepted = handler.PrintDrawing(drawing, attributes, path)
+    if _modified(path) in (None, before):
+        raise ValueError(_why_not_printed(accepted, started, session))
+    size = printing.page_size(path)
+    if not size:
+        raise ValueError("the file Tekla wrote is not a readable PDF")
+    return size
+
+
+def _why_not_printed(accepted: bool, started: float, session: str) -> str:
+    """Why Tekla wrote no file, as far as it can be told."""
+    errors = printing.logged_errors(started)
+    if errors:
+        return "Tekla's print program logged: " + "; ".join(errors[-3:])
+    if not accepted:
+        return ("Tekla's print call returned False, which it does when "
+                "DPMPrinterCommand.exe is missing from the Tekla installation")
+    logs = ", ".join(printing.log_folders()) or "no log folder found"
+    return ("Tekla's print program ran but wrote no file and logged no error. It does "
+            "this when it cannot read the drawing's views from the running Tekla, which "
+            f"it finds by the Windows session name ({session or 'unknown'}). Logs: {logs}")
 
 
 def _handler(utils):

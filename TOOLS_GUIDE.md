@@ -254,7 +254,7 @@ These work on the parts selected in Tekla. Select first, for example with `selec
 |------|--------------|
 | `list_drawings` | Lists the drawings, or those of one `drawing_type`, and whether each is up to date |
 | `create_drawings` | Creates drawings (changes the model; save it afterwards) |
-| `print_drawings` | Prints drawings to PDF in the model's `PlotFiles` folder |
+| `print_drawings` | Prints drawings to PDF, one file each and true to scale |
 
 `create_drawings` takes a `drawing_type`:
 
@@ -263,6 +263,10 @@ These work on the parts selected in Tekla. Select first, for example with `selec
 - `attributes` names saved drawing properties (`standard` if left out).
 
 `print_drawings` prints every drawing unless you give `drawings` (marks such as `P1`, names, or labels from the list) or a `drawing_type`. It also takes `paper_size` (`Auto`, `A0` to `A5`) and `color` (`BlackAndWhite`, `GreyScale`, `Color`). Existing PDFs are only replaced with `overwrite`.
+
+The PDFs are true to scale, with the sheet in the middle of the smallest A size that holds it. A drawing too big for the `paper_size` asked for is shrunk, and the reply says so. Print the PDFs at 100% (actual size), not fit to page.
+
+They go to the "File location" that Tekla's Print drawings dialog last saved for the model, or to `PlotFiles` if it has saved none. The reply gives each file's path, page size and scale, and the reason for any drawing that was not printed.
 
 - Creating and printing need the drawing editor closed; the tools never close a drawing you have open.
 - Drawings are as Tekla's saved properties make them. Check them before issuing.

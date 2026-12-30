@@ -28,6 +28,7 @@ from models import (
 from tekla_utils import TeklaUtils, TeklaConnectionError, TeklaAPIError
 import drawings
 import exporters
+import printing
 import reports
 
 
@@ -391,9 +392,11 @@ async def list_tools() -> List[Tool]:
         ),
         Tool(
             name="print_drawings",
-            description="Print drawings to PDF files in the model's PlotFiles folder. Prints "
-                       "every drawing unless some are named or a type is given. No drawing may "
-                       "be open in Tekla.",
+            description="Print drawings to PDF files, one each and true to scale, in the folder "
+                       "the model's Print drawings dialog uses, or PlotFiles if it has saved "
+                       "none. Returns each file's path, page size and scale, and why any drawing "
+                       "was not printed. Prints every drawing unless some are named or a type is "
+                       "given. No drawing may be open in Tekla.",
             inputSchema={
                 "type": "object",
                 "properties": {
@@ -406,6 +409,9 @@ async def list_tools() -> List[Tool]:
                     "paper_size": {
                         "type": "string",
                         "enum": ["Auto", "A0", "A1", "A2", "A3", "A4", "A5"],
+                        "description": "Auto is the smallest A size that holds the sheet at full "
+                                       "size. A drawing too big for the paper asked for is "
+                                       "shrunk, so it is no longer to scale.",
                         "default": "Auto"
                     },
                     "color": {
@@ -979,10 +985,24 @@ async def print_drawings(args: Dict[str, Any]) -> str:
         tekla_utils, args.get("drawings"), args.get("drawing_type"),
         args.get("paper_size", "Auto"), args.get("color", "BlackAndWhite"),
         args.get("overwrite", False))
-    reply = f"Printed {len(result['files'])} drawing(s) to PDF:\n"
-    reply += "".join(f"  {path}\n" for path in result["files"])
+    asked = len(result["files"]) + len(result["failed"])
+    reply = (f"Printed {len(result['files'])} of {asked} drawing(s) to PDF in "
+             f"{result['folder']}\n")
+    for path, size, scale in zip(result["files"], result["sizes"], result["scales"]):
+        reply += f"  {path} ({size[0]} x {size[1]} mm"
+        if printing.is_full_size(scale):
+            reply += ", true to scale"
+        elif scale:
+            reply += f", {scale:.1%} of full size"
+        reply += ")\n"
+    if any(map(printing.is_full_size, result["scales"])):
+        reply += ("On paper these keep their scale only if printed at 100% (actual size), "
+                  "not fit to page.\n")
     if result["failed"]:
-        reply += f"Tekla did not print: {', '.join(result['failed'])}.\n"
+        reply += "Not printed:\n"
+        reply += "".join(f"  {label}: {reason}\n" for label, reason in result["failed"])
+    if result["warnings"]:
+        reply += "".join(f"Warning, {warning}.\n" for warning in result["warnings"])
     if result["out_of_date"]:
         reply += f"Warning, not up to date: {', '.join(result['out_of_date'])}.\n"
     return reply
